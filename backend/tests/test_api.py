@@ -55,3 +55,34 @@ def test_city_lens_and_simulation():
 def test_brief_html():
     r = client.get("/api/brief?city=delhi")
     assert r.status_code == 200 and "Drishti evidence brief" in r.text and "demo" in r.text.lower()
+
+
+def test_land_watch_rupee_estimate():
+    r = client.post("/api/land-watch", json={"aoi": "yamuna-yamunanagar"}).json()
+    tot = r["summary"]["total_royalty_loss_inr"]
+    assert tot["low"] <= tot["central"] <= tot["high"]
+    r2 = client.post("/api/land-watch", json={"aoi": "yamuna-yamunanagar", "depth_m": 10}).json()
+    assert r2["summary"]["total_royalty_loss_inr"]["central"] >= tot["central"]
+    assert all(("value_estimate" in a) for a in r["alerts"])
+
+
+def test_air_trace_health_emissions_and_what_if():
+    body = {"city": "delhi", "hours_back": 48, "members": 27}
+    d = client.post("/api/air-trace", json=body).json()
+    assert d["summary"]["pm25_today_health"]["cigarettes_per_day"] >= 0
+    assert d["summary"]["pm25_emitted_tonnes"]["low"] < d["summary"]["pm25_emitted_tonnes"]["high"]
+    assert all("pm25_tonnes" in c for c in d["clusters"])
+    assert len(d["pm25"]["health"]) == len(d["pm25"]["days"])
+    labels = {c["label"]: 100 for c in d["clusters"]}
+    r = client.post("/api/air-trace/what-if", json={**body, "arrival": d["arrival"], "reductions": labels})
+    assert r.status_code == 200
+    res = r.json()["result"]
+    assert "provenance" in r.json()
+    if res["reliable"]:
+        assert res["delta_pm25"] <= 0
+    else:
+        assert res["delta_pm25"] is None
+    z = client.post("/api/air-trace/what-if", json={**body, "arrival": d["arrival"], "reductions": {}}).json()
+    assert z["result"]["influence_change_pct"] == 0
+    bad = client.post("/api/air-trace/what-if", json={**body, "arrival": d["arrival"], "reductions": {"Nowhere": 50}})
+    assert bad.status_code == 400

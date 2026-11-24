@@ -38,6 +38,7 @@ class FireCluster(BaseModel):
     share_pct: float  # share of total fire influence reaching the city
     hit_rate: float  # fraction of ensemble members passing within plume width
     mean_transport_h: float
+    pm25_tonnes: dict[str, float] | None = None  # {low, central, high} PM2.5 emitted (t), from FRP
 
 
 class AirTraceResponse(BaseModel):
@@ -51,6 +52,23 @@ class AirTraceResponse(BaseModel):
     provenance: Provenance
 
 
+class WhatIfRequest(BaseModel):
+    city: str = "delhi"
+    arrival: datetime | None = None
+    hours_back: int = Field(48, ge=12, le=96)
+    members: int = Field(27, ge=1, le=64)
+    height_m: Literal[10, 80, 100, 120] = 80
+    reductions: dict[str, float] = Field(default_factory=dict, description="cluster label -> % of burning stopped (0-100)")
+
+
+class WhatIfResponse(BaseModel):
+    city: dict[str, Any]
+    arrival: datetime
+    reductions: dict[str, float]
+    result: dict[str, Any]
+    provenance: Provenance
+
+
 # ---------- Land Watch ----------
 class LandWatchRequest(BaseModel):
     aoi: str = "yamuna-yamunanagar"
@@ -58,6 +76,8 @@ class LandWatchRequest(BaseModel):
     after: date | None = None
     min_patch_ha: float = Field(0.3, ge=0.05, le=50)
     leases: dict[str, Any] | None = Field(None, description="GeoJSON FeatureCollection of legal lease areas")
+    depth_m: float | None = Field(None, ge=0.5, le=10, description="Override pit depth for rupee estimate")
+    bulk_density: float = Field(1.6, ge=1.4, le=1.8)
 
 
 class LandAlert(BaseModel):
@@ -70,6 +90,7 @@ class LandAlert(BaseModel):
     priority: Literal["high", "medium", "low"]
     inside_lease: bool | None
     evidence: dict[str, float]
+    value_estimate: dict[str, Any] | None = None
 
 
 class LandWatchResponse(BaseModel):
@@ -112,4 +133,20 @@ class CityLensResponse(BaseModel):
 class CitySimResponse(BaseModel):
     cells: dict[str, Any]
     result: dict[str, Any]
+    provenance: Provenance
+
+
+# ---------- Smoke forecast ----------
+class SmokeForecastRequest(BaseModel):
+    hours_ahead: Literal[24, 48] = 48
+    cities: list[str] | None = Field(None, description="City ids; default all preset cities")
+
+
+class SmokeForecastResponse(BaseModel):
+    generated_for: datetime
+    hours_ahead: int
+    cities: list[dict[str, Any]]  # id, name, series[{t,index,risk,pm25_increment?}], peak_t, peak_risk, ...
+    puffs_by_hour: list[dict[str, Any]]  # {h, t, puffs: [[lat, lon, weight 0..1, sigma_km], ...]}
+    sources: dict[str, Any]
+    assumptions: list[str]
     provenance: Provenance

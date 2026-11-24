@@ -55,17 +55,18 @@ class AOI:
     kind: str  # "riverbed" | "forest" | "quarry"
     bbox: tuple[float, float, float, float]
     note: str
+    state: str = "default"  # key into data/royalty_rates.json
 
 
 AOIS: dict[str, AOI] = {
     a.id: a
     for a in [
         AOI("yamuna-yamunanagar", "Yamuna riverbed, Yamunanagar (HR)", "riverbed",
-            (77.30, 30.10, 77.36, 30.15), "Sand/boulder mining pressure on the Yamuna floodplain"),
+            (77.30, 30.10, 77.36, 30.15), "Sand/boulder mining pressure on the Yamuna floodplain", "haryana"),
         AOI("aravalli-faridabad", "Aravalli hills, Faridabad (HR)", "quarry",
-            (77.18, 28.40, 77.24, 28.45), "Stone quarrying and forest loss in the Aravalli range"),
+            (77.18, 28.40, 77.24, 28.45), "Stone quarrying and forest loss in the Aravalli range", "haryana"),
         AOI("hasdeo-chhattisgarh", "Hasdeo Arand forest (CG)", "forest",
-            (82.60, 22.80, 82.66, 22.85), "Coal-block clearance inside dense sal forest"),
+            (82.60, 22.80, 82.66, 22.85), "Coal-block clearance inside dense sal forest", "default"),
     ]
 }
 

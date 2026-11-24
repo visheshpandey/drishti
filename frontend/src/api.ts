@@ -1,4 +1,4 @@
-import type { AirTraceResponse, CityLensResponse, CitySimResponse, LandWatchResponse, Meta } from "./types";
+import type { AirTraceResponse, CityLensResponse, CitySimResponse, LandWatchResponse, Meta, SmokeForecastResponse, WhatIfResponse } from "./types";
 
 export const API_BASE: string = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ?? "";
 
@@ -22,10 +22,17 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export const api = {
+  pmMap: (date?: string) => call<import("./types").PmMapResponse>(`/api/pm-map${date ? `?date=${date}` : ""}`),
+  monitorGap: (b: { city: string; k: number; radius_km: number }) =>
+    call<import("./types").MonitorGapResponse>("/api/monitor-gap", b),
   meta: () => call<Meta>("/api/meta"),
   airTrace: (b: { city: string; hours_back: number; members: number; arrival?: string }) =>
     call<AirTraceResponse>("/api/air-trace", b),
-  landWatch: (b: { aoi: string; before?: string; after?: string; min_patch_ha: number; leases?: unknown }) =>
+  whatIf: (b: { city: string; hours_back: number; members: number; arrival?: string; reductions: Record<string, number> }) =>
+    call<WhatIfResponse>("/api/air-trace/what-if", b),
+  smokeForecast: (b: { hours_ahead: 24 | 48; cities?: string[] }) =>
+    call<SmokeForecastResponse>("/api/smoke-forecast", b),
+  landWatch: (b: { aoi: string; before?: string; after?: string; min_patch_ha: number; leases?: unknown; depth_m?: number }) =>
     call<LandWatchResponse>("/api/land-watch", b),
   cityLens: (b: { city: string; season: string; cell_m: number }) => call<CityLensResponse>("/api/city-lens", b),
   simulate: (b: {

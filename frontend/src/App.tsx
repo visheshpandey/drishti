@@ -2,17 +2,21 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import type { Meta } from "./types";
 import AirTrace from "./pages/AirTrace";
+import Forecast from "./pages/Forecast";
 import LandWatch from "./pages/LandWatch";
 import CityLens from "./pages/CityLens";
+import PmMap from "./pages/PmMap";
 import Overview from "./pages/Overview";
 import { ErrorBox, Spinner } from "./components/ui";
 
-export type Tab = "overview" | "air" | "land" | "city";
+export type Tab = "overview" | "air" | "forecast" | "land" | "city" | "pm";
 const TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "air", label: "Air Trace" },
+  { id: "forecast", label: "Forecast" },
   { id: "land", label: "Land Watch" },
   { id: "city", label: "City Lens" },
+  { id: "pm", label: "PM2.5 Map" },
 ];
 
 function tabFromHash(): Tab {
@@ -64,8 +68,10 @@ export default function App() {
         {!meta && !error && <Spinner label="Connecting…" />}
         {meta && tab === "overview" && <Overview go={go} mode={meta.mode} />}
         {meta && tab === "air" && <AirTrace meta={meta} onProvenance={onProvenance} />}
+        {meta && tab === "forecast" && <Forecast meta={meta} onProvenance={onProvenance} />}
         {meta && tab === "land" && <LandWatch meta={meta} onProvenance={onProvenance} />}
         {meta && tab === "city" && <CityLens meta={meta} onProvenance={onProvenance} />}
+        {meta && tab === "pm" && <PmMap meta={meta} onProvenance={onProvenance} />}
       </main>
     </div>
   );

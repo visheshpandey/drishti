@@ -6,10 +6,11 @@ from fastapi.responses import HTMLResponse
 
 from ..config import settings
 from ..models import (AirTraceRequest, AirTraceResponse, CityLensRequest, CityLensResponse, CitySimRequest,
-                      CitySimResponse, LandWatchRequest, LandWatchResponse)
+                      CitySimResponse, LandWatchRequest, LandWatchResponse, WhatIfRequest, WhatIfResponse)
+from ..models import SmokeForecastRequest, SmokeForecastResponse
 from ..regions import AOIS, CITIES
 from ..report import build_brief
-from ..services import air_service, city_service, land_service
+from ..services import air_service, city_service, forecast_service, land_service
 
 router = APIRouter(prefix="/api")
 
@@ -34,6 +35,16 @@ async def air_trace(req: AirTraceRequest):
     return await run_in_threadpool(air_service.run, req)
 
 
+@router.post("/air-trace/what-if", response_model=WhatIfResponse)
+async def air_trace_what_if(req: WhatIfRequest):
+    return await run_in_threadpool(air_service.what_if, req)
+
+
+@router.post("/smoke-forecast", response_model=SmokeForecastResponse)
+async def smoke_forecast(req: SmokeForecastRequest):
+    return await run_in_threadpool(forecast_service.run, req)
+
+
 @router.post("/land-watch", response_model=LandWatchResponse)
 async def land_watch(req: LandWatchRequest):
     return await run_in_threadpool(land_service.run, req)
@@ -53,3 +64,20 @@ async def city_simulate(req: CitySimRequest):
 async def brief(city: str = "delhi", aoi: str = "yamuna-yamunanagar"):
     """Printable one-page evidence brief combining all three layers (save as PDF from the browser)."""
     return await run_in_threadpool(build_brief, city, aoi)
+
+
+# --- Phase 3: AI PM2.5 district map + monitor-gap optimiser ---
+from ..pm_models import MonitorGapRequest  # noqa: E402
+from ..services import pm_service  # noqa: E402
+
+
+@router.get("/pm-map")
+async def pm_map(date: str | None = None):
+    """Estimated daily PM2.5 for every district (GeoJSON) with 80% range, health fields and monitor presence."""
+    return await run_in_threadpool(pm_service.pm_map, date)
+
+
+@router.post("/monitor-gap")
+async def monitor_gap(req: MonitorGapRequest):
+    """Greedy placement of k new PM2.5 sensors maximising uncovered population x PM2.5."""
+    return await run_in_threadpool(pm_service.monitor_gap, req.city, req.k, req.radius_km)

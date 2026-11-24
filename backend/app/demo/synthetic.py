@@ -58,14 +58,15 @@ def demo_fires(arrival: datetime, days: int = 3, scale: float = 1.0) -> list[dic
     return fires
 
 
-def demo_wind(city: City, arrival: datetime, hours_back: int, regime_seed: int = 0) -> dict:
+def demo_wind(city: City, arrival: datetime, hours_back: int, regime_seed: int = 0,
+              base_dir: float | None = None) -> dict:
     """Post-monsoon NW flow (from ~300-320 deg) with diurnal speed cycle and slow veer."""
     w, s, e, n = city.fire_bbox
     lats, lons = bbox_grid((w, s, e, n), 0.5)
     t0 = arrival - timedelta(hours=hours_back + 6)
     times = [t0 + timedelta(hours=i) for i in range(hours_back + 12)]
     rng = np.random.default_rng(_seed("wind", arrival.date(), regime_seed))
-    base_dir = 305 + rng.normal(0, 18)
+    base_dir = 305 + rng.normal(0, 18) if base_dir is None else base_dir + rng.normal(0, 6)
     base_spd = 11 + rng.normal(0, 3)
     T, Y, X = len(times), len(lats), len(lons)
     hours = np.array([(t - t0).total_seconds() / 3600 for t in times])
@@ -85,6 +86,21 @@ def demo_wind(city: City, arrival: datetime, hours_back: int, regime_seed: int =
         "height_m": 80,
         "source": "demo",
     }
+
+
+def demo_blh(city: City, t0: datetime, n_hours: int) -> list:
+    """Synthetic boundary-layer height (m), shape (n_hours, ny, nx) on the demo wind grid.
+
+    Post-monsoon IGP: ~250 m overnight, rising to ~1400 m mid-afternoon (IST), small spatial noise.
+    """
+    lats, lons = bbox_grid(city.fire_bbox, 0.5)
+    rng = np.random.default_rng(_seed("blh", t0.date()))
+    hrs = np.arange(n_hours)
+    local_h = np.array([((t0 + timedelta(hours=int(i))).hour + 5.5) % 24 for i in hrs])
+    day = np.clip(np.sin((local_h - 8) / 12 * np.pi), 0, None)  # 0 before 08:00, peak 14:00, 0 after 20:00
+    base = 250 + 1150 * day * (0.85 + 0.3 * rng.random())
+    field = base[:, None, None] * (1 + 0.08 * rng.normal(0, 1, (n_hours, len(lats), len(lons))))
+    return np.clip(field, 200, 3000).tolist()
 
 
 def demo_pm25_series(fii: list[float], days: list[str], seed: int = 0) -> list[dict]:

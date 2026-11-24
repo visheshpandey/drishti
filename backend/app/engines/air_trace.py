@@ -30,6 +30,7 @@ from scipy.optimize import nnls
 
 from ..geo import haversine_km
 from ..regions import nearest_district
+from . import emissions
 from .trajectory import Trajectory
 
 SIGMA0_KM = 8.0  # plume half-width at the source (VIIRS pixel 375 m + local mixing)
@@ -90,14 +91,23 @@ def attribute(fires: list[Fire], trajs: list[Trajectory]) -> dict:
     return {"per_fire": per_fire, "hit_rate": hit_rate, "transport_h": transport_h}
 
 
-def cluster_by_district(fires: list[Fire], res: dict, top_k: int = 12) -> list[dict]:
-    groups: dict[str, list[int]] = defaultdict(list)
+def assign_districts(fires: list[Fire]) -> tuple[list[str], dict[str, dict]]:
+    """Cluster label for every fire (nearest district) plus per-label district metadata."""
+    keys: list[str] = []
     meta: dict[str, dict] = {}
-    for i, f in enumerate(fires):
+    for f in fires:
         nd = nearest_district(f.lat, f.lon)
         key = nd["label"] if nd["district"] else f"{round(f.lat * 4) / 4:.2f},{round(f.lon * 4) / 4:.2f}"
-        groups[key].append(i)
+        keys.append(key)
         meta.setdefault(key, nd)
+    return keys, meta
+
+
+def cluster_by_district(fires: list[Fire], res: dict, top_k: int = 12, assigned=None) -> list[dict]:
+    keys, meta = assigned if assigned is not None else assign_districts(fires)
+    groups: dict[str, list[int]] = defaultdict(list)
+    for i, key in enumerate(keys):
+        groups[key].append(i)
 
     total = float(res["per_fire"].sum()) or 1.0
     out = []
@@ -118,6 +128,7 @@ def cluster_by_district(fires: list[Fire], res: dict, top_k: int = 12) -> list[d
             "lon": round(lon, 4),
             "fire_count": len(idx),
             "total_frp_mw": round(float(frp.sum()), 1),
+            "pm25_tonnes": emissions.pm25_tonnes_range(float(frp.sum())),
             "influence": round(float(infl.sum()), 3),
             "share_pct": round(100 * float(infl.sum()) / total, 1),
             "hit_rate": round(float(np.average(res["hit_rate"][idx_a], weights=np.maximum(frp, 1e-6))), 3),
@@ -158,7 +169,42 @@ def estimate_fire_share(fii: list[float], pm: list[float], min_days: int = 5) ->
         "r2": round(r2, 3),
         "baseline_ugm3": round(float(b0), 1),
         "ugm3_per_unit_fii": round(float(b1), 5),
+        "b1": float(b1),
         "today_share_pct": round(100 * today_share, 1),
         "today_fire_ugm3": round(float(b1 * x[-1]), 1),
         "reason": None if reliable else "weak statistical link (R^2 < 0.3); share not reported as a finding",
     }
+
+
+def what_if(per_fire: np.ndarray, labels: list[str], fii_today: float, share: dict,
+            reductions: dict[str, float], pm_today: float | None) -> dict:
+    """Scale each district's fire influence by (1 - reduction/100) and re-estimate today's PM2.5.
+
+    The fraction of today's fire influence that remains is applied to the day's FII, then the fitted
+    slope converts the FII change to ug/m3. Without a reliable fit only the influence change is returned.
+    """
+    scale = np.array([1.0 - float(np.clip(reductions.get(l, 0.0), 0, 100)) / 100.0 for l in labels])         if len(labels) else np.zeros(0)
+    old = float(per_fire.sum())
+    new = float((per_fire * scale).sum()) if len(labels) else 0.0
+    frac = new / old if old > 0 else 1.0
+    fii_new = fii_today * frac
+    out = {
+        "reliable": bool(share.get("reliable")),
+        "influence_change_pct": round(100 * (frac - 1.0), 1),
+        "fii_before": round(fii_today, 3),
+        "fii_after": round(fii_new, 3),
+        "reason": None,
+        "delta_pm25": None,
+        "pm25_before": None,
+        "pm25_after": None,
+    }
+    if not share.get("reliable"):
+        out["reason"] = ("The statistical link between fire influence and PM2.5 is too weak to convert to ug/m3: "
+                         + str(share.get("reason") or "unreliable fit") + ". Only the change in fire influence is shown.")
+        return out
+    delta = float(share["b1"]) * (fii_new - fii_today)
+    out["delta_pm25"] = round(delta, 2)
+    if pm_today is not None:
+        out["pm25_before"] = round(pm_today, 1)
+        out["pm25_after"] = round(max(pm_today + delta, 0.0), 1)
+    return out

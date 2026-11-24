@@ -18,6 +18,13 @@ const KIND_LABEL: Record<LandKind, string> = {
   other_change: "Other change",
 };
 
+/** Indian number formatting: lakh / crore. */
+export function inr(v: number): string {
+  if (v >= 1e7) return `₹${(v / 1e7).toFixed(2)} crore`;
+  if (v >= 1e5) return `₹${(v / 1e5).toFixed(2)} lakh`;
+  return `₹${Math.round(v).toLocaleString("en-IN")}`;
+}
+
 export default function LandWatch({ meta, onProvenance }: { meta: Meta; onProvenance: (m: string) => void }) {
   const [aoi, setAoi] = useState(meta.aois[0]?.id ?? "");
   const [before, setBefore] = useState("");
@@ -28,6 +35,7 @@ export default function LandWatch({ meta, onProvenance }: { meta: Meta; onProven
   const [data, setData] = useState<LandWatchResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [depth, setDepth] = useState(3);
   const [swipe, setSwipe] = useState(100);
   const [showChange, setShowChange] = useState(true);
   const { container, map, ready } = useMap([77.33, 30.125], 13, SATELLITE_STYLE);
@@ -36,7 +44,7 @@ export default function LandWatch({ meta, onProvenance }: { meta: Meta; onProven
     setLoading(true);
     setError(null);
     try {
-      const d = await api.landWatch({ aoi, before: before || undefined, after: after || undefined, min_patch_ha: minHa, leases: leases ?? undefined });
+      const d = await api.landWatch({ aoi, before: before || undefined, after: after || undefined, min_patch_ha: minHa, leases: leases ?? undefined, depth_m: depth });
       setData(d);
       onProvenance(d.provenance.mode);
     } catch (e) {
@@ -44,7 +52,7 @@ export default function LandWatch({ meta, onProvenance }: { meta: Meta; onProven
     } finally {
       setLoading(false);
     }
-  }, [aoi, before, after, minHa, leases, onProvenance]);
+  }, [aoi, before, after, minHa, leases, depth, onProvenance]);
 
   useEffect(() => {
     run();
@@ -124,6 +132,9 @@ export default function LandWatch({ meta, onProvenance }: { meta: Meta; onProven
             <input type="file" accept=".json,.geojson" onChange={(e) => onFile(e.target.files?.[0])} />
             {leaseName && <small>{leaseName}</small>}
           </label>
+          <label className="wide">Assumed pit depth: {depth} m
+            <input type="range" min={1} max={10} step={0.5} value={depth} onChange={(e) => setDepth(Number(e.target.value))} />
+          </label>
           <button className="primary wide" onClick={run} disabled={loading}>{loading ? "Analysing…" : "Detect changes"}</button>
         </div>
         <ErrorBox error={error} />
@@ -136,6 +147,15 @@ export default function LandWatch({ meta, onProvenance }: { meta: Meta; onProven
               <Stat label="forest lost" value={`${sm.area_ha_by_kind.deforestation} ha`} />
               <Stat label="mining / excavation" value={`${(sm.area_ha_by_kind.riverbed_mining + sm.area_ha_by_kind.excavation).toFixed(1)} ha`} />
             </div>
+            <div className="banner">
+              <b>Estimated royalty loss: {inr(sm.total_royalty_loss_inr.central)}</b>{" "}
+              (range {inr(sm.total_royalty_loss_inr.low)}–{inr(sm.total_royalty_loss_inr.high)} at 1.5–6 m depth; {depth} m selected)
+              <small>
+                Unpermitted riverbed/excavation patches only · {sm.bulk_density_t_m3} t/m³ · royalty ₹{sm.rates.royalty + sm.rates.emf + sm.rates.dmf}/t
+                ({sm.rates.state_key}, {sm.rates.status}) · <a href={sm.rates.source} target="_blank" rel="noreferrer">source</a>
+                {sm.rates.status !== "verified" && " · rate not independently verified"}. Rough estimate, not an assessment.
+              </small>
+            </div>
             <Section title="Alerts">
               <div className="alerts">
                 {data.alerts.map((a) => (
@@ -147,6 +167,7 @@ export default function LandWatch({ meta, onProvenance }: { meta: Meta; onProven
                         NDVI {a.evidence.ndvi_before} → {a.evidence.ndvi_after} · conf {Math.round(a.confidence * 100)}%
                         {a.inside_lease === true && " · inside lease"}
                         {a.inside_lease === false && " · NO lease"}
+                        {a.value_estimate && ` · ${inr(a.value_estimate.central.royalty_loss_inr)} royalty (${inr(a.value_estimate.low.royalty_loss_inr)}–${inr(a.value_estimate.high.royalty_loss_inr)})`}
                       </small>
                     </span>
                     <span className={`pill pill-${a.priority}`}>{a.priority}</span>

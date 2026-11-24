@@ -169,3 +169,60 @@ def test_simulation_cools_only_targeted_cells():
     assert (delta < 0).sum() == 5 and res["cells_treated"] == 5
     assert res["mean_lst_cooling_treated_c"] > 0
     assert res["trees_needed_est"] > 0
+
+
+def test_mining_value_punjab():
+    from app.engines import mining_value as mv
+    assert mv.tonnes(1.0, 3.0, 1.6) == 48000
+    rate = mv.rates_for("punjab")
+    e = mv.estimate(1.0, rate, 3.0)
+    assert e["tonnes"] == 48000 and e["royalty_loss_inr"] == 4_128_000  # Rs 41,28,000
+    assert rate["status"] == "unverified"
+
+
+def test_mining_value_eligibility():
+    from app.engines import mining_value as mv
+    r = mv.rates_for("nowhere")
+    assert r["status"] == "assumed"
+    assert mv.value_alert({"kind": "deforestation", "area_ha": 1, "inside_lease": None}, r) is None
+    assert mv.value_alert({"kind": "excavation", "area_ha": 1, "inside_lease": True}, r) is None
+    v = mv.value_alert({"kind": "riverbed_mining", "area_ha": 1, "inside_lease": False}, r)
+    assert v["low"]["tonnes"] == 24000 and v["high"]["tonnes"] == 96000
+    assert mv.value_alert({"kind": "excavation", "area_ha": 1, "inside_lease": None}, r, depth_m=3)["low"]["tonnes"] == 48000
+
+
+# ---- emissions (#13) and what-if (#2)
+def test_emissions_one_fire_ten_mw():
+    from app.engines import emissions as em
+    assert em.dry_matter_kg(10, 3600) == pytest.approx(13248.0)
+    assert em.pm25_kg(10, 3600) == pytest.approx(116.58, abs=0.05)
+    r = em.pm25_tonnes_range(10)
+    assert r["low"] < r["central"] < r["high"]
+    assert r["central"] == pytest.approx(0.1166, abs=1e-3)
+
+
+def _share(reliable=True):
+    if not reliable:
+        return {"reliable": False, "reason": "weak"}
+    return {"reliable": True, "b1": 0.5, "today_fire_ugm3": 0.5 * 100.0}
+
+
+def test_what_if_full_reduction_removes_fire_pm():
+    pf = np.array([40.0, 60.0])
+    r = at.what_if(pf, ["A", "B"], 100.0, _share(), {"A": 100, "B": 100}, 180.0)
+    assert r["delta_pm25"] == pytest.approx(-50.0)
+    assert r["pm25_after"] == pytest.approx(130.0)
+
+
+def test_what_if_zero_and_partial():
+    pf = np.array([40.0, 60.0])
+    assert at.what_if(pf, ["A", "B"], 100.0, _share(), {}, 180.0)["delta_pm25"] == 0
+    r = at.what_if(pf, ["A", "B"], 100.0, _share(), {"B": 50}, 180.0)
+    assert r["influence_change_pct"] == pytest.approx(-30.0)
+    assert r["delta_pm25"] == pytest.approx(-15.0)
+
+
+def test_what_if_unreliable_gives_no_pm_numbers():
+    r = at.what_if(np.array([1.0]), ["A"], 10.0, _share(False), {"A": 100}, 150.0)
+    assert r["delta_pm25"] is None and r["pm25_after"] is None
+    assert r["influence_change_pct"] == -100.0 and r["reason"]

@@ -1,6 +1,8 @@
 """Air Trace orchestration: fires + winds -> ensemble trajectories -> attribution -> PM2.5 link."""
 from __future__ import annotations
 
+import threading
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -11,7 +13,9 @@ from ..connectors import firms, openaq, openmeteo
 from ..demo import synthetic
 from ..engines import air_trace as at
 from ..engines.trajectory import WindField, ensemble, to_geojson
-from ..models import AirTraceRequest
+from ..health import health_fields
+from ..engines import emissions
+from ..models import AirTraceRequest, WhatIfRequest
 from ..regions import CITIES
 from .common import Tracker
 
@@ -34,12 +38,30 @@ def _to_fires(raw: list[dict], arrival: datetime, max_age_h: float) -> list[at.F
     return out
 
 
+# In-process LRU of the expensive part of a run, so what-if sliders do not recompute trajectories.
+_CACHE: "OrderedDict[tuple, dict]" = OrderedDict()
+_CACHE_MAX = 16
+_LOCK = threading.Lock()
+
+
+def _arrival(req) -> datetime:
+    a = (req.arrival or (datetime.now(timezone.utc) - timedelta(hours=2))).astimezone(timezone.utc)
+    return a.replace(minute=0, second=0, microsecond=0)
+
+
+def _key(req, arrival: datetime) -> tuple:
+    return (req.city, arrival.isoformat(), req.hours_back, req.members, req.height_m)
+
+
+def _nan_none(v: float):
+    return None if v is None or not np.isfinite(v) else float(v)
+
+
 def run(req: AirTraceRequest) -> dict:
     city = CITIES.get(req.city)
     if not city:
         raise HTTPException(404, f"unknown city '{req.city}'. Options: {', '.join(CITIES)}")
-    arrival = (req.arrival or (datetime.now(timezone.utc) - timedelta(hours=2))).astimezone(timezone.utc)
-    arrival = arrival.replace(minute=0, second=0, microsecond=0)
+    arrival = _arrival(req)
     span_h = req.hours_back + 24 * (HISTORY_DAYS - 1) + 6
     t_start = arrival - timedelta(hours=span_h)
     tr = Tracker()
@@ -64,7 +86,8 @@ def run(req: AirTraceRequest) -> dict:
     trajs = ensemble(wind, city.lat, city.lon, t_arr_h, req.hours_back, req.members)
     fires = _to_fires(fires_raw, arrival, req.hours_back + at.EMIT_BEFORE_H)
     res = at.attribute(fires, trajs)
-    clusters = at.cluster_by_district(fires, res)
+    assigned = at.assign_districts(fires)
+    clusters = at.cluster_by_district(fires, res, assigned=assigned)
 
     # ---- daily history (lighter 9-member ensemble) for the PM2.5 regression
     days, fii = [], []
@@ -101,7 +124,8 @@ def run(req: AirTraceRequest) -> dict:
             "properties": {"frp": round(f.frp, 1), "age_h": round(f.age_h, 1), "acq": f.acq, "sat": f.satellite,
                            "influence": round(float(res["per_fire"][i]), 4),
                            "influence_norm": round(float(res["per_fire"][i]) / (max_infl or 1), 4),
-                           "hit_rate": round(float(res["hit_rate"][i]), 2)},
+                           "hit_rate": round(float(res["hit_rate"][i]), 2),
+                           "cluster": assigned[0][i]},
             "geometry": {"type": "Point", "coordinates": [round(f.lon, 4), round(f.lat, 4)]},
         })
 
@@ -109,7 +133,14 @@ def run(req: AirTraceRequest) -> dict:
     path_km = float(np.sum(np.hypot(np.diff(central.lat) * 111.0,
                                     np.diff(central.lon) * 111.0 * np.cos(np.radians(central.lat[:-1])))))
     contributing = int((res["hit_rate"] > 0.1).sum()) if len(fires) else 0
+    pm_vals = [v for v in pm_aligned if np.isfinite(v)]
+    pm_today = float(pm_aligned[-1]) if np.isfinite(pm_aligned[-1]) else (pm_vals[-1] if pm_vals else None)
+    if share.get("reliable"):
+        share["today_fire_health"] = health_fields(share["today_fire_ugm3"])
     summary = {
+        "pm25_today": None if pm_today is None else round(pm_today, 1),
+        "pm25_today_health": None if pm_today is None else health_fields(pm_today),
+        "pm25_emitted_tonnes": emissions.pm25_tonnes_range(float(sum(f.frp for f in fires))),
         "fires_in_window": len(fires),
         "fires_on_path": contributing,
         "total_frp_mw": round(float(sum(f.frp for f in fires)), 1),
@@ -118,9 +149,19 @@ def run(req: AirTraceRequest) -> dict:
         "top3_share_pct": round(sum(c["share_pct"] for c in clusters[:3]), 1),
         "central_path_km": round(path_km, 0),
         "mean_transport_speed_kmh": round(path_km / req.hours_back, 1),
-        "fire_share": share,
+        "fire_share": {k: v for k, v in share.items() if k != "b1"},
         "interpretation": _interpret(clusters, share, contributing),
     }
+    provenance = tr.provenance()
+    with _LOCK:
+        _CACHE[_key(req, arrival)] = {
+            "per_fire": res["per_fire"], "labels": assigned[0], "fii_today": fii[-1], "share": share,
+            "pm_today": pm_today, "provenance": provenance,
+            "city": {"id": city.id, "name": city.name, "lat": city.lat, "lon": city.lon},
+        }
+        _CACHE.move_to_end(_key(req, arrival))
+        while len(_CACHE) > _CACHE_MAX:
+            _CACHE.popitem(last=False)
     return {
         "city": {"id": city.id, "name": city.name, "lat": city.lat, "lon": city.lon},
         "arrival": arrival,
@@ -128,9 +169,36 @@ def run(req: AirTraceRequest) -> dict:
         "fires": {"type": "FeatureCollection", "features": fire_feats},
         "clusters": clusters,
         "summary": summary,
-        "pm25": {"days": days, "pm25": pm_aligned, "fii": [round(x, 3) for x in fii]},
-        "provenance": tr.provenance(),
+        "pm25": {"days": days, "pm25": [_nan_none(v) for v in pm_aligned], "fii": [round(x, 3) for x in fii],
+                 "health": [None if not np.isfinite(v) else health_fields(v) for v in pm_aligned]},
+        "provenance": provenance,
     }
+
+
+def what_if(req: WhatIfRequest) -> dict:
+    if req.city not in CITIES:
+        raise HTTPException(404, f"unknown city '{req.city}'. Options: {', '.join(CITIES)}")
+    arrival = _arrival(req)
+    key = _key(req, arrival)
+    with _LOCK:
+        c = _CACHE.get(key)
+        if c:
+            _CACHE.move_to_end(key)
+    if c is None:
+        run(AirTraceRequest(city=req.city, arrival=arrival, hours_back=req.hours_back,
+                            members=req.members, height_m=req.height_m))
+        with _LOCK:
+            c = _CACHE[key]
+    unknown = [k for k in req.reductions if k not in set(c["labels"])]
+    if unknown:
+        raise HTTPException(400, f"unknown source label(s): {', '.join(unknown)}")
+    r = at.what_if(c["per_fire"], c["labels"], c["fii_today"], c["share"], req.reductions, c["pm_today"])
+    if r["pm25_before"] is not None:
+        r["health_before"] = health_fields(r["pm25_before"])
+        r["health_after"] = health_fields(r["pm25_after"])
+        r["delta_cigarettes"] = round(r["health_after"]["cigarettes_per_day"] - r["health_before"]["cigarettes_per_day"], 2)
+    return {"city": c["city"], "arrival": arrival, "reductions": req.reductions, "result": r,
+            "provenance": c["provenance"]}
 
 
 def _interpret(clusters: list[dict], share: dict, contributing: int) -> str:

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { Provenance } from "../types";
+import { healthText } from "./HealthBadge";
 
 export function Stat({ label, value, sub, accent }: { label: string; value: ReactNode; sub?: ReactNode; accent?: boolean }) {
   return (
@@ -54,7 +55,7 @@ export function PmFiiChart({ days, pm, fii }: { days: string[]; pm: (number | nu
     <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label="Daily PM2.5 and fire influence">
       {pm.map((v, i) => {
         const h = ((H - 2 * P) * (v ?? 0)) / pmMax;
-        return <rect key={i} x={P + bw * i + 3} y={H - P - h} width={bw - 6} height={h} rx={3} className="chart-bar" />;
+        return <rect key={i} x={P + bw * i + 3} y={H - P - h} width={bw - 6} height={h} rx={3} className="chart-bar"><title>{`${days[i]}: ${v == null ? "no data" : Math.round(v) + " µg/m³ " + healthText(v)}`}</title></rect>;
       })}
       <polyline points={pts} className="chart-line" />
       {fii.map((v, i) => (

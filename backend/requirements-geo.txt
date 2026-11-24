@@ -5,3 +5,5 @@ planetary-computer>=1.0
 odc-stac>=0.3.10
 rasterio>=1.3
 xarray>=2024.1
+# data downloaders for the PM2.5 map / monitor-gap (scripts/fetch_districts.py, scripts/fetch_population.py)
+pyshp>=2.3

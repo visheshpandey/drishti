@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import { api } from "../api";
-import type { AirTraceResponse, Meta } from "../types";
+import type { AirTraceResponse, Meta, WhatIfResult } from "../types";
 import { addLayerOnce, setGeoJSON, useMap } from "../components/useMap";
-import { BarList, ErrorBox, Legend, PmFiiChart, ProvenanceBox, Section, Spinner, Stat } from "../components/ui";
+import { HealthBadge } from "../components/HealthBadge";
+import { ErrorBox, Legend, PmFiiChart, ProvenanceBox, Section, Spinner, Stat } from "../components/ui";
 
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 
@@ -15,6 +16,9 @@ export default function AirTrace({ meta, onProvenance }: { meta: Meta; onProvena
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [reductions, setReductions] = useState<Record<string, number>>({});
+  const [wi, setWi] = useState<WhatIfResult | null>(null);
+  const [wiError, setWiError] = useState<string | null>(null);
   const { container, map, ready } = useMap([76.2, 29.6], 5.6);
   const anim = useRef<number | null>(null);
 
@@ -29,6 +33,8 @@ export default function AirTrace({ meta, onProvenance }: { meta: Meta; onProvena
         arrival: arrival ? new Date(arrival).toISOString() : undefined,
       });
       setData(d);
+      setReductions({});
+      setWi(null);
       onProvenance(d.provenance.mode);
     } catch (e) {
       setError((e as Error).message);
@@ -125,6 +131,36 @@ export default function AirTrace({ meta, onProvenance }: { meta: Meta; onProvena
     return () => { m.off("mousemove", "fires", onMove); m.off("mouseleave", "fires", onLeave); popup.remove(); };
   }, [data, ready, map]);
 
+  // ---- what-if: re-estimate today's PM2.5 when sliders move (debounced; backend caches the trace)
+  useEffect(() => {
+    const active = Object.fromEntries(Object.entries(reductions).filter(([, v]) => v > 0));
+    if (!data || Object.keys(active).length === 0) { setWi(null); setWiError(null); return; }
+    const h = setTimeout(async () => {
+      try {
+        const r = await api.whatIf({ city: data.city.id, hours_back: hours, members: 27, arrival: data.arrival, reductions: active });
+        setWi(r.result);
+        setWiError(null);
+      } catch (e) {
+        setWiError((e as Error).message);
+      }
+    }, 300);
+    return () => clearTimeout(h);
+  }, [reductions, data, hours]);
+
+  // dim the fires of districts that are switched off
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !ready || !data || !m.getLayer("fires")) return;
+    const off = Object.entries(reductions).filter(([, v]) => v >= 100).map(([k]) => k);
+    const dim: maplibregl.ExpressionSpecification = ["case", ["in", ["get", "cluster"], ["literal", off]], 0.08, 1];
+    m.setPaintProperty("fires", "circle-opacity", dim);
+    m.setPaintProperty("fires", "circle-stroke-opacity", dim);
+    m.setPaintProperty("fires-glow", "circle-opacity", ["case", ["in", ["get", "cluster"], ["literal", off]], 0, 0.18]);
+  }, [reductions, data, ready, map]);
+
+  const setRed = (label: string, v: number) => setReductions((r) => ({ ...r, [label]: v }));
+  const stopTop3 = () => setReductions(Object.fromEntries((data?.clusters ?? []).slice(0, 3).map((c) => [c.label, 100])));
+
   // ---- animate air parcels flowing from sources to the city (forward in time)
   useEffect(() => {
     const m = map.current;
@@ -191,13 +227,61 @@ export default function AirTrace({ meta, onProvenance }: { meta: Meta; onProvena
                 sub={share?.reliable ? `≈${share.today_fire_ugm3} µg/m³ · R² ${share.r2}` : "link too weak to state"}
               />
               <Stat label="air path, last 48 h" value={`${s.central_path_km} km`} sub={`${s.mean_transport_speed_kmh} km/h mean`} />
+              <Stat
+                label={`${data.city.name} PM2.5 today`}
+                value={s.pm25_today != null ? `${s.pm25_today} µg/m³` : "n/a"}
+                sub={<HealthBadge pm25={s.pm25_today} />}
+              />
+              <Stat
+                label="PM2.5 emitted by fires (t, est.)"
+                value={`${s.pm25_emitted_tonnes.central}`}
+                sub={`range ${s.pm25_emitted_tonnes.low}–${s.pm25_emitted_tonnes.high} t (burn 0.5–2 h per detection)`}
+              />
             </div>
+            {share?.reliable && share.today_fire_ugm3 != null && (
+              <p className="foot" style={{ marginTop: 0 }}>
+                Fire smoke today ≈ <HealthBadge pm25={share.today_fire_ugm3} cigarettesOnly />
+              </p>
+            )}
             <p className="interp">{s.interpretation}</p>
-            <Section title="Source areas (share of fire influence)">
-              <BarList items={data.clusters.slice(0, 8).map((c) => ({
-                label: c.label, value: c.share_pct,
-                hint: `${c.fire_count} fires · ${c.total_frp_mw} MW · ~${c.mean_transport_h} h transport`,
-              }))} />
+            <Section title="Source areas: what if they stopped burning?" right={<button onClick={stopTop3}>Stop top-3 districts</button>}>
+              {data.clusters.slice(0, 8).map((c) => {
+                const red = reductions[c.label] ?? 0;
+                const t = c.pm25_tonnes;
+                return (
+                  <div className="src-row" key={c.id}>
+                    <input type="checkbox" aria-label={`Switch off ${c.label}`} checked={red >= 100}
+                      onChange={(e) => setRed(c.label, e.target.checked ? 100 : 0)} />
+                    <span className="src-name" title={c.label}>{c.label} · {c.share_pct}%</span>
+                    <span title={t ? `Assumes each detection burned 0.5 / 1 / 2 h (range ${t.low}–${t.high} t). FRP x duration x 0.368 kg/MJ (Wooster 2005) x 8.8 g PM2.5/kg (rice straw).` : ""}>
+                      {t ? `${t.central} t` : ""}
+                    </span>
+                    <span className="src-meta">{c.fire_count} fires · {c.total_frp_mw} MW · ~{c.mean_transport_h} h transport · PM2.5 emitted (t, est.)</span>
+                    <label className="src-slider">
+                      <input type="range" min={0} max={100} step={5} value={red} onChange={(e) => setRed(c.label, Number(e.target.value))} />
+                      <span>{red}% stopped</span>
+                    </label>
+                  </div>
+                );
+              })}
+              {wiError && <ErrorBox error={wiError} />}
+              {wi && (
+                <div className="whatif-card">
+                  {wi.reliable && wi.pm25_before != null && wi.pm25_after != null ? (
+                    <>
+                      <b>{data.city.name} PM2.5 today {wi.pm25_before} → {wi.pm25_after} µg/m³</b>{" "}
+                      ({(wi.delta_pm25 ?? 0).toFixed(0)} · {(wi.delta_cigarettes ?? 0).toFixed(1)} cigarettes)
+                      <div className="foot">Fire influence {wi.influence_change_pct}%. Uses the 7-day fitted fire-to-PM2.5 slope; a statistical estimate, not a forecast.</div>
+                    </>
+                  ) : (
+                    <>
+                      <b>Fire influence on {data.city.name} changes by {wi.influence_change_pct}%</b>
+                      <div className="foot">{wi.reason ?? "PM2.5 change not estimated."}</div>
+                    </>
+                  )}
+                </div>
+              )}
+              <div className="foot">Health context is approximate (Berkeley Earth cigarette equivalence, CPCB NAQI, WHO 2021).</div>
             </Section>
             <Section title="7-day check: does smoke track PM2.5?">
               <PmFiiChart days={data.pm25.days} pm={data.pm25.pm25} fii={data.pm25.fii} />

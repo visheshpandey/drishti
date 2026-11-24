@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from ..connectors import stac
 from ..demo import synthetic
 from ..engines import land_watch as lw
+from ..engines import mining_value
 from ..geo import haversine_km
 from ..imaging import data_url, downsample
 from ..models import LandWatchRequest
@@ -57,6 +58,7 @@ def run(req: LandWatchRequest) -> dict:
     }
     summary = dict(out["summary"])
     summary["scenes"] = scene_ids
+    summary.update(mining_value.apply(out["alerts"], aoi.state, req.depth_m, req.bulk_density))
     summary["leases_checked"] = bool(leases)
     summary["mean_ndvi_before"] = round(float(np.nanmean(out["ndvi_before"])), 3)
     summary["mean_ndvi_after"] = round(float(np.nanmean(out["ndvi_after"])), 3)

@@ -1,0 +1,21 @@
+{
+  "_note": "Rs per tonne. 'verified' = value confirmed against the cited source on 2026-11-24; 'unverified' = taken from the project spec, source could not be machine-read.",
+  "punjab": {
+    "royalty": 60, "emf": 6, "dmf": 20, "price": null,
+    "status": "unverified",
+    "source": "https://minesandgeology.punjab.gov.in/pdf/Sand-and-Gravel-Mining-policy-22.pdf",
+    "note": "PDF fetched but text not extractable; rates kept from spec."
+  },
+  "haryana": {
+    "royalty": 50, "emf": 0, "dmf": 0, "price": 56,
+    "status": "verified",
+    "source": "https://indiankanoon.org/doc/149428005/",
+    "note": "NGT-cited order: royalty Rs 50/MT (boulder, gravel; applied to sand too) and price Rs 56/MT from Mines and Geology Dept order of 30.06.2021. Order does not itemise EMF/DMF, so they are 0 here (understates loss)."
+  },
+  "default": {
+    "royalty": 50, "emf": 0, "dmf": 0, "price": 56,
+    "status": "assumed",
+    "source": "https://indiankanoon.org/doc/149428005/",
+    "note": "State not in table; Haryana values assumed."
+  }
+}

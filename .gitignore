@@ -10,3 +10,6 @@ frontend/dist/
 .DS_Store
 *.log
 frontend/tsconfig.tsbuildinfo
+# PM2.5 map: raw downloads (WorldPop rasters) and the regenerable demo model
+backend/data/raw/
+backend/models/demo/
