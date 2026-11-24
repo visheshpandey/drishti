@@ -1,0 +1,16 @@
+services:
+  drishti:
+    build:
+      context: .
+      args:
+        WITH_GEO: "0"   # set to "1" for live Sentinel-2 / Landsat
+    env_file: .env
+    environment:
+      CORS_ORIGINS: http://localhost:8000
+    ports:
+      - "8000:8000"
+    volumes:
+      - cache:/data/cache
+    restart: unless-stopped
+volumes:
+  cache:
