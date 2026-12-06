@@ -1,0 +1,7 @@
+# Evidence-pack PDFs. WeasyPrint needs the Pango/HarfBuzz native libraries (see Dockerfile apt packages);
+# without it the endpoints return an HTML version instead of a PDF (never a 500).
+-r requirements.txt
+weasyprint>=62
+qrcode>=7.4
+pillow>=10
+matplotlib>=3.8

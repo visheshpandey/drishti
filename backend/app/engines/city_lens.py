@@ -35,6 +35,8 @@ class HeatGrid:
     lst_c: np.ndarray
     ndvi: np.ndarray
     res_m: float
+    albedo: np.ndarray | None = None  # broadband shortwave albedo (Liang 2001), same grid; optional
+    built: np.ndarray | None = None  # roof/built-up fraction 0..1 (WorldCover class 50 or NDBI proxy)
 
 
 def huber_irls(X: np.ndarray, y: np.ndarray, k: float = 1.345, iters: int = 30) -> np.ndarray:
@@ -83,7 +85,12 @@ def aggregate(hg: HeatGrid, cell_m: int) -> dict:
     with np.errstate(invalid="ignore"):
         lst_m = np.nanmean(lst, axis=(1, 3))
         fvc_m = np.nanmean(fvc, axis=(1, 3))
-    return {"lst": lst_m, "fvc": fvc_m, "factor": f, "rows": rows, "cols": cols}
+    out = {"lst": lst_m, "fvc": fvc_m, "factor": f, "rows": rows, "cols": cols}
+    for key, arr in (("albedo", hg.albedo), ("built", hg.built)):
+        if arr is not None:
+            with np.errstate(invalid="ignore"):
+                out[key] = np.nanmean(arr[: rows * f, : cols * f].reshape(rows, f, cols, f), axis=(1, 3))
+    return out
 
 
 def getis_ord_gi_star(values: np.ndarray, radius: int = 1) -> np.ndarray:
@@ -141,7 +148,8 @@ def cells_geojson(hg: HeatGrid, agg: dict, gi: np.ndarray, delta: np.ndarray | N
 
 
 def simulate(agg: dict, model: dict, canopy_add_pct: float, target: str, top_n: int,
-             cell_ids: list[str], cell_m: int) -> tuple[np.ndarray, dict]:
+             cell_ids: list[str], cell_m: int, cool_roof_pct: float = 0.0, roof_model: dict | None = None,
+             vulnerability: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
     lst, fvc = agg["lst"], agg["fvc"]
     b = model["cooling_c_per_unit_fvc"]
     finite = np.isfinite(lst)
@@ -156,6 +164,11 @@ def simulate(agg: dict, model: dict, canopy_add_pct: float, target: str, top_n: 
             except (ValueError, IndexError):
                 continue
         sel &= finite
+    elif target == "vulnerable" and vulnerability is not None:
+        flat = np.where(finite & np.isfinite(vulnerability), vulnerability, -np.inf).ravel()
+        idx = np.argsort(flat)[::-1][:top_n]
+        sel.ravel()[idx] = True
+        sel &= finite
     else:
         flat = np.where(finite, lst, -np.inf).ravel()
         idx = np.argsort(flat)[::-1][:top_n]
@@ -164,7 +177,17 @@ def simulate(agg: dict, model: dict, canopy_add_pct: float, target: str, top_n: 
 
     add = np.where(sel, np.minimum(canopy_add_pct / 100.0, 1.0 - np.nan_to_num(fvc)), 0.0)
     floor = np.nanpercentile(lst[finite], 10)
-    delta = np.where(sel, np.maximum(b * add, floor - lst), 0.0)  # b < 0 => cooling
+    d_trees = np.where(sel, b * add, 0.0)  # b < 0 => cooling
+    d_roofs = np.zeros_like(d_trees)
+    painted = np.zeros_like(d_trees)
+    roofs_on = (cool_roof_pct > 0 and roof_model is not None and roof_model.get("usable")
+                and "albedo" in agg and "built" in agg)
+    if roofs_on:
+        from .heat_vulnerability import cool_roof_delta
+
+        d_roofs, painted = cool_roof_delta(agg["albedo"], agg["built"],
+                                           roof_model["cooling_c_per_unit_albedo"], cool_roof_pct, sel)
+    delta = np.where(sel, np.maximum(d_trees + d_roofs, floor - lst), 0.0)
     delta = np.where(finite, delta, 0.0)
 
     cell_area_m2 = cell_m * cell_m
@@ -188,6 +211,13 @@ def simulate(agg: dict, model: dict, canopy_add_pct: float, target: str, top_n: 
         "extreme_heat_threshold_c": round(float(np.nanpercentile(lst[finite], 90)), 2),
         "extreme_heat_cells_before": int((lst[finite] > np.nanpercentile(lst[finite], 90)).sum()),
         "extreme_heat_cells_after": int(((lst + delta)[finite] > np.nanpercentile(lst[finite], 90)).sum()),
+        "components": {
+            "trees_mean_c": round(float(d_trees[sel].mean()), 2) if n_sel else 0.0,
+            "roofs_mean_c": round(float(d_roofs[sel].mean()), 2) if n_sel else 0.0,
+            "combined_mean_c": round(float(delta[sel].mean()), 2) if n_sel else 0.0,  # after the cooling floor
+            "roofs_available": bool(roofs_on or (roof_model or {}).get("usable", False)),
+            "roof_area_painted_ha": round(float((painted * cell_area_m2).sum()) / 10_000, 1),
+        },
         "assumptions": {
             "crown_m2_per_tree": CROWN_M2_PER_TREE,
             "lst_to_air_ratio": LST_TO_AIR_RATIO,

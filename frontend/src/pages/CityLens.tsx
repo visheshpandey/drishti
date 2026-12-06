@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import { api } from "../api";
-import type { CityLensResponse, CitySimResponse, Meta } from "../types";
+import type { CityLensResponse, CitySimResponse, Meta, VulnerabilityResponse } from "../types";
 import { addLayerOnce, fitBbox, setGeoJSON, useMap } from "../components/useMap";
 import { ErrorBox, Legend, ProvenanceBox, Section, Spinner, Stat } from "../components/ui";
 
-type View = "heat" | "canopy" | "hotspots" | "cooling";
+type View = "heat" | "canopy" | "hotspots" | "cooling" | "vulnerability";
 
 const HEAT_RAMP = ["#2c7bb6", "#abd9e9", "#ffffbf", "#fdae61", "#d7191c"];
 
@@ -16,7 +16,9 @@ export default function CityLens({ meta, onProvenance }: { meta: Meta; onProvena
   const [data, setData] = useState<CityLensResponse | null>(null);
   const [sim, setSim] = useState<CitySimResponse | null>(null);
   const [canopy, setCanopy] = useState(10);
-  const [target, setTarget] = useState<"hottest" | "all" | "selected">("hottest");
+  const [target, setTarget] = useState<"hottest" | "all" | "selected" | "vulnerable">("hottest");
+  const [roofs, setRoofs] = useState(0);
+  const [vuln, setVuln] = useState<VulnerabilityResponse | null>(null);
   const [topN, setTopN] = useState(25);
   const [selected, setSelected] = useState<string[]>([]);
   const [view, setView] = useState<View>("heat");
@@ -29,6 +31,7 @@ export default function CityLens({ meta, onProvenance }: { meta: Meta; onProvena
     setLoading(true);
     setError(null);
     setSim(null);
+    setVuln(null);
     try {
       const d = await api.cityLens({ city, season, cell_m: cellM });
       setData(d);
@@ -51,27 +54,34 @@ export default function CityLens({ meta, onProvenance }: { meta: Meta; onProvena
     window.clearTimeout(debounce.current);
     debounce.current = window.setTimeout(async () => {
       try {
-        const s = await api.simulate({ city, season, cell_m: cellM, canopy_add_pct: canopy, target, top_n: topN, cell_ids: selected });
+        const s = await api.simulate({ city, season, cell_m: cellM, canopy_add_pct: canopy, target, top_n: topN, cell_ids: selected, cool_roof_pct: roofs });
         setSim(s);
       } catch (e) {
         setError((e as Error).message);
       }
     }, 250);
     return () => window.clearTimeout(debounce.current);
-  }, [canopy, target, topN, selected, data, city, season, cellM]);
+  }, [canopy, roofs, target, topN, selected, data, city, season, cellM]);
+
+  useEffect(() => {
+    if ((view !== "vulnerability" && target !== "vulnerable") || vuln || !data) return;
+    api.vulnerability({ city, season, cell_m: cellM }).then(setVuln).catch((e) => setError((e as Error).message));
+  }, [view, target, vuln, data, city, season, cellM]);
 
   const range = data ? [data.summary.lst_p5_c, data.summary.lst_p95_c] : [30, 45];
 
   useEffect(() => {
     const m = map.current;
     if (!m || !ready || !data) return;
-    setGeoJSON(m, "cells", sim?.cells ?? data.cells);
+    setGeoJSON(m, "cells", view === "vulnerability" && vuln ? vuln.cells : sim?.cells ?? data.cells);
     const [lo, hi] = range;
     const step = (hi - lo) / 4;
     const lstProp = view === "cooling" ? "lst_after_c" : "lst_c";
     const color: maplibregl.ExpressionSpecification =
-      view === "canopy"
-        ? ["interpolate", ["linear"], ["get", "canopy_pct"], 0, "#f3efe4", 10, "#b7d4a8", 25, "#4d8a6e", 45, "#1F4D3A"]
+      view === "vulnerability"
+        ? ["interpolate", ["linear"], ["coalesce", ["get", "hvi"], 0], 0.2, "#fef0d9", 0.4, "#fdcc8a", 0.6, "#fc8d59", 0.8, "#d7301f"]
+        : view === "canopy"
+        ? ["interpolate", ["linear"], ["get", "canopy_pct"], 0, "#3a3226", 10, "#5f7d4f", 25, "#3fa06e", 45, "#7fe0a8"]
         : view === "hotspots"
           ? ["case", ["get", "hotspot"], "#d7191c", ["get", "coldspot"], "#2c7bb6", "#e5e7eb"]
           : ["interpolate", ["linear"], ["coalesce", ["get", lstProp], ["get", "lst_c"]],
@@ -80,7 +90,7 @@ export default function CityLens({ meta, onProvenance }: { meta: Meta; onProvena
     addLayerOnce(m, {
       id: "cells-treated", type: "line", source: "cells",
       filter: ["<", ["coalesce", ["get", "delta_c"], 0], -0.01],
-      paint: { "line-color": "#1F4D3A", "line-width": 1.6 },
+      paint: { "line-color": "rgba(255,255,255,.55)", "line-width": 1.4 },
     });
     m.setPaintProperty("cells", "fill-color", color);
     setGeoJSON(m, "selected", {
@@ -89,7 +99,7 @@ export default function CityLens({ meta, onProvenance }: { meta: Meta; onProvena
     });
     addLayerOnce(m, { id: "selected", type: "line", source: "selected", paint: { "line-color": "#C2551E", "line-width": 2.5 } });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, sim, view, selected, ready, map]);
+  }, [data, sim, vuln, view, selected, ready, map]);
 
   useEffect(() => {
     const m = map.current;
@@ -105,6 +115,7 @@ export default function CityLens({ meta, onProvenance }: { meta: Meta; onProvena
       if (!p) return;
       popup.setLngLat(e.lngLat).setHTML(
         `<b>${p.lst_c} °C</b> surface · canopy ${p.canopy_pct}%<br/>Gi* z = ${p.gi_z}${p.hotspot ? " · <b>hot spot</b>" : ""}` +
+          (p.hvi !== undefined ? `<br/>HVI <b>${p.hvi}</b> · ${Number(p.pop_density).toLocaleString("en-IN")} people/km²` : "") +
           (p.delta_c !== undefined && Number(p.delta_c) < 0 ? `<br/>with trees: <b>${p.lst_after_c} °C</b> (${p.delta_c})` : ""),
       ).addTo(m);
     };
@@ -175,17 +186,20 @@ export default function CityLens({ meta, onProvenance }: { meta: Meta; onProvena
                 <input type="range" min={0} max={40} value={canopy} onChange={(e) => setCanopy(Number(e.target.value))} />
               </label>
               <div className="seg">
-                {(["hottest", "selected", "all"] as const).map((t) => (
+                {(["hottest", "vulnerable", "selected", "all"] as const).map((t) => (
                   <button key={t} className={target === t ? "on" : ""} onClick={() => setTarget(t)}>
-                    {t === "hottest" ? `Hottest ${topN}` : t === "selected" ? `Selected (${selected.length})` : "Whole city"}
+                    {t === "hottest" ? `Hottest ${topN}` : t === "vulnerable" ? `Most vulnerable ${topN}` : t === "selected" ? `Selected (${selected.length})` : "Whole city"}
                   </button>
                 ))}
               </div>
-              {target === "hottest" && (
+              {(target === "hottest" || target === "vulnerable") && (
                 <label className="slider">Cells to treat: <b>{topN}</b>
                   <input type="range" min={5} max={200} step={5} value={topN} onChange={(e) => setTopN(Number(e.target.value))} />
                 </label>
               )}
+              <label className="slider">Cool roofs: <b>{roofs}% of roofs</b>
+                <input type="range" min={0} max={100} step={5} value={roofs} onChange={(e) => setRoofs(Number(e.target.value))} />
+              </label>
               {target === "selected" && <p className="muted small">Click cells on the map to select or deselect them.</p>}
               {r && (
                 <div className="stats sim">
@@ -195,7 +209,33 @@ export default function CityLens({ meta, onProvenance }: { meta: Meta; onProvena
                     sub={`extreme-heat cells ${r.extreme_heat_cells_before} → ${r.extreme_heat_cells_after}`} />
                 </div>
               )}
+              {r?.components && (
+                <p className="muted small">
+                  Trees −{Math.abs(r.components.trees_mean_c)} °C · cool roofs −{Math.abs(r.components.roofs_mean_c)} °C · combined −{Math.abs(r.components.combined_mean_c)} °C (surface, treated-cell mean)
+                  {roofs > 0 && ` · ${r.components.roof_area_painted_ha} ha of roofs painted`}
+                  {roofs > 0 && !r.components.roofs_available && " · roof model unavailable for this city"}.
+                  {r.context && ` ${r.context}`}
+                </p>
+              )}
             </Section>
+            {view === "vulnerability" && vuln && (
+              <Section title="Most heat-vulnerable cells (top 20)">
+                <p className="muted small">{vuln.method}. Ward boundaries are not bundled, so {vuln.unit.replace("_", " ")}s are ranked.</p>
+                <div className="table-wrap" style={{ maxHeight: 260, overflow: "auto" }}>
+                  <table className="table">
+                    <thead><tr><th>#</th><th>cell</th><th>HVI</th><th>LST</th><th>people/km²</th><th>canopy</th></tr></thead>
+                    <tbody>
+                      {vuln.top.map((t) => (
+                        <tr key={t.id} onClick={() => map.current?.flyTo({ center: [t.lon, t.lat], zoom: 13 })} style={{ cursor: "pointer" }}>
+                          <td>{t.rank}</td><td>{t.id}</td><td><b>{t.hvi}</b></td><td>{t.lst_c} °C</td>
+                          <td>{t.pop_density.toLocaleString("en-IN")}</td><td>{t.canopy_pct}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Section>
+            )}
             <p className="muted small">Model: {md.method}, {md.n_pixels.toLocaleString()} pixels. Air-temperature effect is roughly 0.4× the surface effect.</p>
             <ProvenanceBox p={data.provenance} />
           </>
@@ -205,16 +245,18 @@ export default function CityLens({ meta, onProvenance }: { meta: Meta; onProvena
         <div ref={container} className="map" />
         <div className="map-tools">
           <div className="seg">
-            {(["heat", "canopy", "hotspots", "cooling"] as View[]).map((v) => (
+            {(["heat", "canopy", "hotspots", "cooling", "vulnerability"] as View[]).map((v) => (
               <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>
-                {v === "cooling" ? "With trees" : v[0].toUpperCase() + v.slice(1)}
+                {v === "cooling" ? "With trees + roofs" : v[0].toUpperCase() + v.slice(1)}
               </button>
             ))}
           </div>
         </div>
         <Legend items={
-          view === "canopy"
-            ? [{ color: "#f3efe4", label: "0%" }, { color: "#4d8a6e", label: "25%" }, { color: "#1F4D3A", label: "45%+" }]
+          view === "vulnerability"
+            ? [{ color: "#fef0d9", label: "low HVI" }, { color: "#fc8d59", label: "0.6" }, { color: "#d7301f", label: "0.8+ high" }]
+            : view === "canopy"
+            ? [{ color: "#3a3226", label: "0%" }, { color: "#3fa06e", label: "25%" }, { color: "#7fe0a8", label: "45%+" }]
             : view === "hotspots"
               ? [{ color: "#d7191c", label: "hot spot (Gi* z > 1.96)" }, { color: "#2c7bb6", label: "cool spot" }]
               : HEAT_RAMP.map((c, i) => ({ color: c, label: `${(range[0] + ((range[1] - range[0]) / 4) * i).toFixed(0)} °C` }))

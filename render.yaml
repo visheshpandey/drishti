@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: drishti-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/meta
+    envVars:
+      - { key: DRISHTI_MODE, value: auto }
+      - { key: LLM_PROVIDER, value: gemini }
+      - { key: LLM_MODEL, value: gemini-2.5-flash }
+      - { key: CORS_ORIGINS, sync: false }
+      - { key: FIRMS_MAP_KEY, sync: false }
+      - { key: OPENAQ_API_KEY, sync: false }
+      - { key: GEMINI_API_KEY, sync: false }

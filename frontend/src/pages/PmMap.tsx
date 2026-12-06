@@ -3,6 +3,7 @@ import maplibregl from "maplibre-gl";
 import { api } from "../api";
 import type { MonitorGapResponse, Meta, PmMapResponse } from "../types";
 import { addLayerOnce, fitBbox, setGeoJSON, useMap } from "../components/useMap";
+import { No2Card, No2Toggle, useNo2Layer } from "../components/No2Layer";
 import { ErrorBox, Legend, ProvenanceBox, Section, Spinner, Stat } from "../components/ui";
 
 // CPCB NAQI PM2.5 24-h categories (same breakpoints as backend/app/health.py)
@@ -19,6 +20,7 @@ const NAQI_STEP: maplibregl.ExpressionSpecification = [
   120.0001, NAQI[4].color, 250.0001, NAQI[5].color,
 ];
 const INDIA_BBOX = [68.1, 6.7, 97.4, 35.6];
+const INDIA_BBOX_NO2 = [68, 6.5, 97.5, 37.1];
 const fmt = (n: number) => n.toLocaleString("en-IN");
 
 type Mode = "districts" | "gap";
@@ -35,6 +37,8 @@ export default function PmMap({ meta, onProvenance }: { meta: Meta; onProvenance
   const [error, setError] = useState<string | null>(null);
   const markers = useRef<maplibregl.Marker[]>([]);
   const { container, map, ready } = useMap([80.5, 22.5], 3.9);
+  const [showNo2, setShowNo2] = useState(false);
+  const no2 = useNo2Layer(map, ready, showNo2, INDIA_BBOX_NO2);
 
   const loadMap = useCallback(async () => {
     setLoading(true);
@@ -174,6 +178,8 @@ export default function PmMap({ meta, onProvenance }: { meta: Meta; onProvenance
           <button className={mode === "gap" ? "on" : ""} onClick={() => { setMode("gap"); if (!gap) runGap(); }}>Monitor gaps (city)</button>
         </div>
         <ErrorBox error={error} />
+        <No2Toggle on={showNo2} onChange={setShowNo2} loading={no2.loading} />
+        {showNo2 && <No2Card data={no2.data} error={no2.error} />}
 
         {mode === "districts" && (
           <>
@@ -296,7 +302,8 @@ export default function PmMap({ meta, onProvenance }: { meta: Meta; onProvenance
       <div className="mapwrap">
         <div ref={container} className="map" />
         {mode === "districts" ? (
-          <Legend items={[...NAQI.map((n) => ({ color: n.color, label: n.label })), { color: "#ffffff", label: "dashed outline = no monitor" }]} />
+          <Legend items={[...NAQI.map((n) => ({ color: n.color, label: n.label })), { color: "#ffffff", label: "dashed outline = no monitor" },
+            ...(showNo2 ? [{ color: "#F03B20", label: "NO₂ column overlay (µmol/m²)" }] : [])]} />
         ) : (
           <Legend items={[
             { color: "#d63a2f", label: "uncovered population (darker = more people, worse air)" },

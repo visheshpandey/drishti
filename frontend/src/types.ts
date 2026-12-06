@@ -87,6 +87,7 @@ export interface AirTraceResponse {
     pm25_emitted_tonnes: PmTonnes;
     interpretation: string;
   };
+  kilns?: KilnBlock | null;
   pm25: { days: string[]; pm25: (number | null)[]; fii: number[]; health?: (HealthFields | null)[] };
   provenance: Provenance;
 }
@@ -103,6 +104,7 @@ export interface LandAlert {
   priority: "high" | "medium" | "low";
   inside_lease: boolean | null;
   evidence: Record<string, number>;
+  detected_by?: "optical" | "radar" | "both";
   value_estimate?: Record<"low" | "central" | "high", { depth_m: number; tonnes: number; royalty_loss_inr: number; market_value_inr: number | null }> | null;
 }
 
@@ -126,6 +128,10 @@ export interface LandWatchResponse {
     total_market_value_inr: Record<"low" | "central" | "high", number> | null;
     rates: { royalty: number; emf: number; dmf: number; price: number | null; status: string; source: string; note: string; state_key: string };
     bulk_density_t_m3: number;
+    sensor_used?: string;
+    optical_valid_pixel_pct?: number;
+    detected_by_counts?: Record<"optical" | "radar" | "both", number>;
+    radar?: { threshold_db: number; valid_pixel_pct: number; scenes: string[] } | null;
   };
   provenance: Provenance;
 }
@@ -170,6 +176,30 @@ export interface SimResult {
   extreme_heat_threshold_c: number;
   extreme_heat_cells_before: number;
   extreme_heat_cells_after: number;
+  components?: { trees_mean_c: number; roofs_mean_c: number; combined_mean_c: number; roofs_available: boolean; roof_area_painted_ha: number };
+  roof_model?: { cooling_c_per_unit_albedo: number; r2: number; usable: boolean; method: string } | null;
+  context?: string;
+}
+
+export interface VulnerabilityRow {
+  rank: number;
+  id: string;
+  hvi: number;
+  lat: number;
+  lon: number;
+  lst_c: number;
+  pop_density: number;
+  canopy_pct: number;
+  components: { lst: number; pop_density: number; no_canopy: number };
+}
+
+export interface VulnerabilityResponse {
+  city: { id: string; name: string; bbox: number[] };
+  cells: FC;
+  top: VulnerabilityRow[];
+  unit: string;
+  method: string;
+  provenance: Provenance;
 }
 
 export interface CitySimResponse {
@@ -268,4 +298,39 @@ export interface MonitorGapResponse {
   uncovered: FC;
   method: string;
   provenance: Provenance;
+}
+
+// --- Ask Drishti (assistant) ---
+export interface AskCard {
+  type: string;
+  title: string;
+  rows: { label: string; value: string }[];
+  provenance?: string;
+  show_on_map?: { tab: string; state: Record<string, unknown> };
+}
+export interface AskResponse {
+  answer: string;
+  tool_calls: { name: string; args: Record<string, unknown>; ms: number; error?: string }[];
+  cards: AskCard[];
+  provenance: string | null;
+}
+
+// --- Phase 5: brick kilns on the air path (#8) and Sentinel-5P NO2 (#10) ---
+export interface KilnDistrict {
+  label: string; district: string | null; state: string | null; kilns_on_path: number; weighted_kilns: number;
+  by_type: Record<string, number>; lat: number; lon: number;
+}
+export interface KilnBlock {
+  available: boolean; reason?: string; demo_set?: boolean; source?: string;
+  kilns_total?: number; kilns_on_path: number; season_active?: boolean; season_note?: string;
+  top_districts: KilnDistrict[]; geojson: FC; caveat?: string;
+}
+export interface No2Hotspot {
+  lat: number; lon: number; no2_umol_m2: number; gi_z: number;
+  plant: { name: string; fuel: string; capacity_mw: number; distance_km: number } | null;
+}
+export interface No2Response {
+  bbox: number[]; extent: number[]; resolution_deg: number; days: number; orbits_used: number; unit: string; vmax: number;
+  qa_min: number; image: string; stats: { mean: number | null; p95: number | null; max: number | null; coverage_pct: number };
+  hotspots: No2Hotspot[]; plants_source: string | null; note: string; provenance: Provenance;
 }

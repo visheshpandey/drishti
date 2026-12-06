@@ -18,6 +18,7 @@ from ..engines import emissions
 from ..models import AirTraceRequest, WhatIfRequest
 from ..regions import CITIES
 from .common import Tracker
+from .kiln_service import air_path_kilns
 
 HISTORY_DAYS = 7
 
@@ -152,6 +153,7 @@ def run(req: AirTraceRequest) -> dict:
         "fire_share": {k: v for k, v in share.items() if k != "b1"},
         "interpretation": _interpret(clusters, share, contributing),
     }
+    kilns = air_path_kilns(trajs, arrival, tr.notes)
     provenance = tr.provenance()
     with _LOCK:
         _CACHE[_key(req, arrival)] = {
@@ -169,6 +171,7 @@ def run(req: AirTraceRequest) -> dict:
         "fires": {"type": "FeatureCollection", "features": fire_feats},
         "clusters": clusters,
         "summary": summary,
+        "kilns": kilns,
         "pm25": {"days": days, "pm25": [_nan_none(v) for v in pm_aligned], "fii": [round(x, 3) for x in fii],
                  "health": [None if not np.isfinite(v) else health_fields(v) for v in pm_aligned]},
         "provenance": provenance,

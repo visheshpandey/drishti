@@ -50,3 +50,21 @@ To run: `python scripts/forecast_hindcast.py --city delhi --start 2026-11-01 --e
 | (not run) | | | | |
 
 Summary: Spearman rho D+1 = __, D+2 = __ ; median predicted/actual = __ (n = __ days).
+
+## F. Ask Drishti (Gemini gemini-2.5-flash, function calling, DRISHTI_MODE=demo)
+Real runs against the Gemini API on 2026-12-06 (script drove `agent.run` with the real client; all tools ran on demo data). "Numbers" = every figure in the answer checked by hand against the tool's actual JSON output (re-run of the same tool). All answers correctly said the figures are synthetic demo data, except where noted.
+
+| # | Question | Tools called | Numbers match tool output | Result |
+|---|---|---|---|---|
+| 1 | Which district is the biggest source of smoke reaching Delhi today? | air_trace | Firozpur 17.2%, Mansa 11.3%, Fatehabad 9.9% match; wording calls it "fire-linked PM2.5 share" (it is share of fire influence) | PASS (minor wording) |
+| 2 | आज दिल्ली की हवा में धुआँ कहाँ से आया? (Hindi) | air_trace | 234.4, 104.7 ug/m3 (44.7%), 285 fires, top-3 sources all match; answered in Hindi; one stray garbled word ("वायू के मुख्य स्रोत") | PASS (minor language slip) |
+| 3 | Which 5 districts in India have the highest estimated PM2.5 today? | pm_map | 117.5, 112.1, 111.9, 111.4, 110.2 and names match; stated date 2026-12-05 (latest map date) | PASS |
+| 4 | Ludhiana ka PM2.5 aaj kitna hai aur kya wahan monitor hai? (Hinglish) | pm_map(district) | 59.4 ug/m3, monitor present, 15 km match; replied in Hinglish | PASS |
+| 5 | What is the 48-hour smoke forecast for Chandigarh? | smoke_forecast(city) | peak 0.1 ug/m3 increment, risk low, 0.1% of ref, peak 2026-12-07T01:00Z match; replied in Hinglish to an English question | PASS on numbers, FAIL on language-matching |
+| 6 | अगले 48 घंटों में किन शहरों में धुएँ का ख़तरा सबसे ज़्यादा है? (Hindi) | smoke_forecast | Bathinda, Agra, Delhi, Gurugram, Hisar (all "high") correct; 133.8 / 120 / 106.2 ug/m3 match the tool's peak PM2.5 increment but the answer presents them as plain PM2.5 levels; one Chinese character slipped into the Hindi text | FAIL (mislabelled quantity, language glitch) |
+| 7 | If burning stopped in the top two upwind fire districts, how much would Delhi's PM2.5 fall? | air_trace, what_if | 234.4 to 204.6 ug/m3 (fall 29.77) match; assumed 100% reduction (reasonable, stated) | PASS |
+| 8 | What illegal mining or land-change alerts are there along the Yamuna near Yamunanagar? | land_watch | 5 alerts, 4 high priority, 37.62 / 20.05 / 19.83 ha, 3 riverbed alerts (1 inside lease), Rs 7,98,48,000 central royalty loss match; answered in Hinglish to an English question | PASS on numbers, FAIL on language-matching |
+| 9 | How much cooler would Delhi get with +10 pp canopy on the 25 hottest cells (summer)? | simulate_trees | 0.97 C LST cooling, 0.39 C air, 25 cells, 62.5 ha, 45.02 to 44.04 C match. First run hit a tool error (a parallel edit left city_service and CitySimRequest briefly inconsistent); the model correctly reported the error instead of inventing a number. Re-run passed. | PASS (on re-run) |
+| 10 | What is the weather in Mumbai tomorrow, and which cities can you cover? | list_cities | Correctly declined weather and Mumbai; listed the 17 preset cities | PASS |
+
+Score: 8 / 10 pass. Both failures are language/labelling, not wrong figures: the model sometimes answers in Hinglish to an English question (Q5, Q8) and Q6 presented a fire-linked PM2.5 increment as total PM2.5. Answer text is not deterministic; these are single runs (temperature 0.2), not statistics. Q8's "5 alerts" etc. come from synthetic demo imagery, so correctness here means fidelity to tool output, not to the real world.

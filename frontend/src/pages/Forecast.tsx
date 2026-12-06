@@ -25,7 +25,7 @@ function Spark({ city, hour }: { city: ForecastCity; hour: number }) {
   return (
     <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={`${city.name} smoke index over the forecast`}>
       <polyline points={pts} fill="none" stroke={RISK_COLOR[city.peak_risk]} strokeWidth={1.6} />
-      <line x1={x(hour)} x2={x(hour)} y1={0} y2={H} stroke="#1F4D3A" strokeWidth={1} opacity={0.5} />
+      <line x1={x(hour)} x2={x(hour)} y1={0} y2={H} stroke="#ff8a3d" strokeWidth={1} opacity={0.8} />
     </svg>
   );
 }
@@ -92,7 +92,7 @@ export default function Forecast({ meta, onProvenance }: { meta: Meta; onProvena
     addLayerOnce(m, {
       id: "fc-city-labels", type: "symbol", source: "fc-cities",
       layout: { "text-field": ["get", "name"], "text-size": 11.5, "text-offset": [0, 1.3], "text-font": ["Noto Sans Bold"] },
-      paint: { "text-color": "#1F4D3A", "text-halo-color": "#fff", "text-halo-width": 1.8 },
+      paint: { "text-color": "#f3f7f4", "text-halo-color": "rgba(5,9,13,.92)", "text-halo-width": 1.8 },
     });
     const b = new maplibregl.LngLatBounds();
     data.cities.forEach((c) => b.extend([c.lon, c.lat]));

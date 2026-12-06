@@ -100,7 +100,7 @@ earlier, which avoids flagging normal crop cycles.
 4. Each patch is tested against uploaded lease polygons. Outside a lease and ≥ 1 ha → **high** priority. Inside a
    lease → low (logged for boundary audits).
 
-**Limit:** optical only, so monsoon cloud reduces coverage; Sentinel-1 SAR is on the roadmap. Alerts are leads for
+**Limit:** optical alone loses coverage in monsoon cloud; see 2.5 for the Sentinel-1 radar fusion. Alerts are leads for
 field verification, not proof of illegality.
 
 ### 2.4 Rupee revenue lost to illegal extraction
@@ -124,6 +124,30 @@ Haryana EMF/DMF are not itemised in the cited order and are set to 0, so the Har
 check: 1 ha x 3 m x 1.6 t/m3 = 48,000 t; at the Punjab rate (86) = Rs 41,28,000. Output is a rough order-of-magnitude
 estimate for prioritisation, not a legal assessment of revenue loss.
 
+### 2.5 Sentinel-1 radar fusion (cloudy months)
+Sentinel-1 RTC gamma0 (Planetary Computer `sentinel-1-rtc`, VV and VH) is median-composited before and after, then
+converted to dB (10 log10). Radar sees through cloud, so it covers the monsoon gap.
+1. Log-ratio per band = after dB - before dB (a power ratio is a difference in dB), smoothed with a 3 x 3 boxcar
+   against speckle. Change magnitude = sqrt((dVV^2 + dVH^2)/2); threshold = Otsu, never below 2 dB.
+2. Rules (first match wins; thresholds are heuristics chosen from typical C-band backscatter, not fitted):
+   - **New water pit (riverbed mining):** VV after < -18 dB, dVV < -3 dB, not open water before (VV before >= -18 dB),
+     within 500 m of before-scene water.
+   - **Forest loss:** VH before > -13 dB (dense vegetation) and dVH < -3 dB.
+   - **Excavation:** dVH > +2 dB, VV after between -16 and -6 dB, and 5 x 5 VH texture (std) in the scene's top quartile.
+   - **Other change:** above the threshold, no rule matched.
+3. Same morphology, minimum mapping unit, lease check and priority as the optical pipeline.
+
+**Fusion.** `sensor=auto` runs optical and adds radar when fewer than 60% of optical pixels are valid;
+`radar` uses SAR only; `fusion` always runs both. Optical and radar alerts match when centroid distance is less than
+the sum of their equivalent-circle radii + 30 m. Matched alerts are labelled `detected_by = both` (confidence + 0.15,
+capped at 1); others are `optical` or `radar`. The change overlay is the union of both label maps.
+
+**Demo.** Synthetic SAR scenes are rendered from the same land-cover classes as the optical demo scenes (same pits,
+clearing and quarry), with cloud pixels taking their before-class because radar is cloud-blind. Backscatter values per
+class (VV/VH dB: water -22/-28, dry sand -14/-21, forest -7/-9, crop -12/-19, bare/quarry -12/-13) are assumptions.
+**Limits:** the live Sentinel-1 path (`connectors/stac.py: sentinel1_composite`) has not been exercised against the
+live API in this build. Wet soil, wind-roughened water and crop harvest also change backscatter; radar alerts are leads.
+
 ## 3. City Lens
 
 ### 3.1 Inputs
@@ -146,6 +170,34 @@ city's 10th-percentile LST. Trees needed = added canopy area / 30 m² crown. Air
 0.4 × the surface effect, because satellite surface temperature overstates the heat people feel by roughly a
 factor of two to three (npj Urban Sustainability 2025 found surface UHI ≈ 2× the air-temperature UHI and
 0.8 °C air cooling per +10% canopy in heat-prone areas).
+
+### 3.5 Heat vulnerability index (HVI)
+HVI = unweighted mean of three min-max normalised (0..1, over the city) components: land surface temperature,
+population density, and 1 - canopy fraction. The unweighted additive form follows published Delhi ward-level HVI studies;
+weights are not tuned. All components are returned so the ranking is explainable. Population comes from the WorldPop
+2020 1 km grids in `backend/data/pop` (CC BY 4.0, nearest pixel to each cell centre, converted to people/km2).
+**Unit:** ward boundaries (datameet Municipal_Spatial_Data) are not bundled: the licence was not verified and demo
+mode must work offline, so HVI is computed per planning-grid cell (default 500 m). Endpoint `POST /api/city-lens/vulnerability`.
+The simulator target "Most vulnerable N" treats the N cells with the highest HVI.
+
+### 3.6 Cool roofs
+* **Broadband albedo**, Liang (2001, *Remote Sensing of Environment* 76(2):213-238) Landsat TM/ETM+ narrow-to-broadband
+  formula applied to the corresponding OLI bands (B2, B4, B5, B6, B7): albedo = 0.356 B2 + 0.130 B4 + 0.373 B5 +
+  0.085 B6 + 0.072 B7 - 0.0018. Verification: the coefficient set was confirmed only through a secondary source
+  (arXiv 2007.13922, which attributes it to Liang 2001 and, for OLI, Naegeli et al. 2017); the original paper's tables
+  were not retrieved. Liang derived it for top-of-atmosphere reflectance; applying it to Collection 2 surface reflectance
+  is a common approximation.
+* **Roof fraction:** ESA WorldCover class 50 (built-up, 10 m) aggregated to the Landsat grid; fallback NDBI = (SWIR1 - NIR)/(SWIR1 + NIR)
+  scaled so NDBI >= 0.3 means fully built (assumption). Built-up includes roads, so it overstates roofs. The WorldCover
+  path is written but was not run against the live API here; demo mode uses a synthetic fraction.
+* **Fit:** Huber regression LST = a + b FVC + c albedo; c (deg C per unit albedo, expected negative) is the local cooling
+  coefficient. If c >= 0 the cool-roof scenario is disabled rather than invented.
+* **Scenario:** delta_albedo = roof_fraction x adoption x max(0.6 - albedo, 0); delta_LST = c x delta_albedo. 0.6 is the assumed aged
+  white-coating albedo (new coatings are higher and weather). It applies to the same cells as the tree scenario; trees and
+  roofs add, and the combined cooling is floored at the city's 10th-percentile LST. Reported: trees, roofs and combined.
+* Context: TERI's Bhopal smart-surfaces study reports up to about 3 deg C of citywide cooling. Drishti's figure is a
+  surface-temperature estimate for the treated cells and is not comparable one-to-one. In demo mode the albedo-LST relation is built into the synthetic
+  scene, so demo cooling magnitudes illustrate the mechanism and are not measurements.
 
 ## 3b. PM2.5 District Map and Monitor-Gap Optimiser
 
@@ -204,6 +256,34 @@ measured value) of a monitor. Greedy maximum coverage places `k` sensors, each m
 sum(population x PM2.5) over still-uncovered cells in its disc; greedy is within 1 - 1/e of optimal for this submodular objective
 (Nemhauser, Wolsey & Fisher 1978). Output: ranked sites, people newly covered, coverage before/after, uncovered-area shading.
 Without `data/pop/<city>.npz` a synthetic population grid is used and labelled.
+
+## 3c. Evidence packs (PDF)
+
+`GET /api/evidence/land/{aoi}/{alert_id}.pdf` (optional `before`, `after`) and `GET /api/evidence/air/{city}.pdf`.
+
+- **Contents (land):** case ID `DRISHTI-LAND-<aoi>-<alert>-<yyyymmdd>` (IST date), data-mode banner, coordinates (6 dp),
+  nearest district from the approximate gazetteer, Google Maps / OSM links, QR code to the live app view, before/after
+  true-colour crops with the patch outline and a change-class crop, evidence table (composite dates, scene IDs, cloud-free %,
+  NDVI/BSI/MNDWI change, z-score, area, confidence, lease status, rule that fired), royalty-loss estimate with its
+  assumptions (section 2b), method and limits, and a neutral English + Hindi draft letter to the District Mining Officer
+  (cc State Pollution Control Board) with `[Complainant name]`, `[Address]`, `[Phone]` placeholders.
+- **Contents (air):** summary, back-trajectory map (matplotlib, no basemap), top source districts with fires, FRP and estimated
+  PM2.5 emitted, what-if of stopping the top three sources (only converted to ug/m3 when the PM2.5 regression is reliable),
+  and a letter to CAQM (NCR cities) or the State Pollution Control Board, in English and Hindi.
+- **Integrity:** SHA-256 of the canonical JSON (sorted keys, compact separators, UTF-8) of the evidence data record,
+  excluding generation time and the case-ID date. Identical inputs reproduce the hash; it is printed in every page footer.
+  Image crops are derived from the hashed data and are not themselves hashed.
+- **Demo data:** the pack carries a banner and the letters are prefixed "DEMO DATA - DO NOT SEND".
+- **Rendering:** WeasyPrint (HarfBuzz shaping for Devanagari) with bundled Noto Sans and Noto Sans Devanagari (SIL OFL 1.1,
+  `backend/app/assets/fonts/OFL.txt`). If WeasyPrint or Pango is missing, the endpoint returns the same document as HTML with
+  a note and header `X-Drishti-Pdf: unavailable` (never a 500). Install with `requirements-pdf.txt`; on Debian/Ubuntu also
+  `libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b fonts-noto-core` (done in the Dockerfiles, `WITH_PDF=1`).
+- **Limits:** alert IDs are assigned per run, so the URL is only valid for the same AOI and dates; set `PUBLIC_APP_URL` for the
+  QR target. Satellite change alerts are leads for field verification, not proof. Letters are drafts for a human to review.
+
+## 3d. Ask Drishti (assistant)
+
+`POST /api/ask {question, history?}` runs a tool-calling loop (`backend/app/assistant/`). The LLM (default Google Gemini `gemini-2.5-flash` via the `google-genai` SDK, env `GEMINI_API_KEY`, `LLM_PROVIDER`, `LLM_MODEL`) can call nine tools that wrap the existing services: `air_trace`, `what_if`, `smoke_forecast`, `pm_map`, `land_watch`, `city_lens`, `simulate_trees`, `list_cities`, `list_aois`. Arguments are validated against each tool's JSON schema before the service runs; errors are returned to the model as tool results. At most 6 tool calls per question; the model is instructed to answer only from tool output, state demo/mixed provenance, and reply in the user's language. The LLM sits behind a one-method `LLMClient.step` interface, so an Anthropic adapter can be added without touching the loop. Without a key the endpoint returns 503 and the UI hides the chat. The model can still mis-phrase or mislabel a number (see docs/VALIDATION.md section F), so answers are a convenience layer, not a source of record.
 
 ## 4. References
 - Wooster, M. J. et al. (2005). Retrieval of biomass combustion rates and totals from fire radiative power. *JGR*.

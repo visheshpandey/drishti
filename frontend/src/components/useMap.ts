@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import maplibregl, { type StyleSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 
-export const LIGHT_STYLE = "https://tiles.openfreemap.org/styles/positron";
+/** Dark vector basemap, to match the site theme (name kept for existing imports). */
+export const LIGHT_STYLE = "https://tiles.openfreemap.org/styles/dark";
 
 export const SATELLITE_STYLE: StyleSpecification = {
   version: 8,
@@ -19,29 +20,20 @@ export const SATELLITE_STYLE: StyleSpecification = {
   layers: [{ id: "esri", type: "raster", source: "esri" }],
 };
 
-/** Used when the vector basemap cannot be reached (offline judging, blocked network). Data layers still work. */
+/** Used when the vector basemap cannot be reached (offline judging, blocked network): a plain dark canvas
+ *  with no third-party tiles, so it never needs a key. Data layers still work on top of it. */
 export const FALLBACK_STYLE: StyleSpecification = {
   version: 8,
   glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
-  sources: {
-    carto: {
-      type: "raster",
-      tiles: ["https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png"],
-      tileSize: 256,
-      attribution: "© OpenStreetMap contributors © CARTO",
-    },
-  },
-  layers: [
-    { id: "bg", type: "background", paint: { "background-color": "#eef3ec" } },
-    { id: "carto", type: "raster", source: "carto" },
-  ],
+  sources: {},
+  layers: [{ id: "bg", type: "background", paint: { "background-color": "#0a1217" } }],
 };
 
 async function resolveStyle(style: string | StyleSpecification): Promise<string | StyleSpecification> {
   if (typeof style !== "string") return style;
   try {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 5000);
+    const t = setTimeout(() => ctrl.abort(), 9000);
     const res = await fetch(style, { signal: ctrl.signal });
     clearTimeout(t);
     if (!res.ok) throw new Error(String(res.status));

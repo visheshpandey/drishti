@@ -4,6 +4,7 @@ import { api } from "../api";
 import type { AirTraceResponse, Meta, WhatIfResult } from "../types";
 import { addLayerOnce, setGeoJSON, useMap } from "../components/useMap";
 import { HealthBadge } from "../components/HealthBadge";
+import { No2Card, No2Toggle, useNo2Layer } from "../components/No2Layer";
 import { ErrorBox, Legend, PmFiiChart, ProvenanceBox, Section, Spinner, Stat } from "../components/ui";
 
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
@@ -21,6 +22,10 @@ export default function AirTrace({ meta, onProvenance }: { meta: Meta; onProvena
   const [wiError, setWiError] = useState<string | null>(null);
   const { container, map, ready } = useMap([76.2, 29.6], 5.6);
   const anim = useRef<number | null>(null);
+  const [showKilns, setShowKilns] = useState(true);
+  const [showNo2, setShowNo2] = useState(false);
+  const no2Bbox = data ? [data.city.lon - 5, data.city.lat - 3.5, data.city.lon + 5, data.city.lat + 3.5] : null;
+  const no2 = useNo2Layer(map, ready, showNo2, no2Bbox);
 
   const run = useCallback(async () => {
     setLoading(true);
@@ -87,7 +92,7 @@ export default function AirTrace({ meta, onProvenance }: { meta: Meta; onProvena
       id: "traj", type: "line", source: "traj",
       layout: { "line-cap": "round", "line-join": "round" },
       paint: {
-        "line-color": ["case", ["get", "is_central"], "#1F4D3A", "#4d8a6e"],
+        "line-color": ["case", ["get", "is_central"], "#f3f7f4", "#6fb79a"],
         "line-width": ["case", ["get", "is_central"], 3.2, 1],
         "line-opacity": ["case", ["get", "is_central"], 0.95, 0.4],
       },
@@ -98,17 +103,17 @@ export default function AirTrace({ meta, onProvenance }: { meta: Meta; onProvena
     });
     addLayerOnce(m, {
       id: "city", type: "circle", source: "city",
-      paint: { "circle-radius": 9, "circle-color": "#1F4D3A", "circle-stroke-color": "#fff", "circle-stroke-width": 3 },
+      paint: { "circle-radius": 9, "circle-color": "#0f1b20", "circle-stroke-color": "#ffb27a", "circle-stroke-width": 3 },
     });
     addLayerOnce(m, {
       id: "cluster-labels", type: "symbol", source: "clusters",
       layout: { "text-field": ["get", "label"], "text-size": 12, "text-offset": [0, 1.2], "text-font": ["Noto Sans Bold"] },
-      paint: { "text-color": "#7a1f0a", "text-halo-color": "#fff", "text-halo-width": 1.6 },
+      paint: { "text-color": "#ffb27a", "text-halo-color": "rgba(5,9,13,.92)", "text-halo-width": 1.6 },
     });
     addLayerOnce(m, {
       id: "city-label", type: "symbol", source: "city",
       layout: { "text-field": ["get", "name"], "text-size": 13, "text-offset": [0, 1.4], "text-font": ["Noto Sans Bold"] },
-      paint: { "text-color": "#1F4D3A", "text-halo-color": "#fff", "text-halo-width": 2 },
+      paint: { "text-color": "#f3f7f4", "text-halo-color": "rgba(5,9,13,.92)", "text-halo-width": 2 },
     });
 
     const b = new maplibregl.LngLatBounds();
@@ -130,6 +135,27 @@ export default function AirTrace({ meta, onProvenance }: { meta: Meta; onProvena
     m.on("mouseleave", "fires", onLeave);
     return () => { m.off("mousemove", "fires", onMove); m.off("mouseleave", "fires", onLeave); popup.remove(); };
   }, [data, ready, map]);
+
+  // ---- brick kilns on the air path (a count layer; never a PM2.5 share)
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !ready || !data) return;
+    setGeoJSON(m, "kilns", data.kilns?.geojson ?? EMPTY);
+    addLayerOnce(m, {
+      id: "kilns", type: "circle", source: "kilns",
+      layout: { visibility: showKilns ? "visible" : "none" },
+      paint: {
+        "circle-radius": 3, "circle-color": ["match", ["get", "type"], "Zigzag", "#4aa3df", "CFCBK", "#b38be0", "#e0b44a"],
+        "circle-opacity": 0.8, "circle-stroke-width": 0.4, "circle-stroke-color": "#0f1b20",
+      },
+    }, m.getLayer("traj") ? "traj" : undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, ready, map]);
+
+  useEffect(() => {
+    const m = map.current;
+    if (m && ready && m.getLayer("kilns")) m.setLayoutProperty("kilns", "visibility", showKilns ? "visible" : "none");
+  }, [showKilns, data, ready, map]);
 
   // ---- what-if: re-estimate today's PM2.5 when sliders move (debounced; backend caches the trace)
   useEffect(() => {
@@ -244,6 +270,33 @@ export default function AirTrace({ meta, onProvenance }: { meta: Meta; onProvena
               </p>
             )}
             <p className="interp">{s.interpretation}</p>
+            {data.kilns && (
+              <Section title="Brick kilns on the air path" right={
+                <label className="chk" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <input type="checkbox" checked={showKilns} onChange={(e) => setShowKilns(e.target.checked)} /> Brick kilns
+                </label>}>
+                {data.kilns.available ? (
+                  <>
+                    <p className="interp" style={{ marginTop: 0 }}>
+                      <b>{data.kilns.kilns_on_path.toLocaleString("en-IN")} kilns</b> on today's air path
+                      {data.kilns.top_districts.length ? ` (top: ${data.kilns.top_districts.slice(0, 3).map((d) => `${d.district ?? d.label} ${d.kilns_on_path}`).join(", ")})` : ""}.
+                    </p>
+                    {data.kilns.top_districts.slice(0, 5).map((d) => (
+                      <div className="src-row" key={d.label} style={{ gridTemplateColumns: "1fr" }}>
+                        <span className="src-name">{d.label} · {d.kilns_on_path} kilns</span>
+                        <span className="src-meta">{Object.entries(d.by_type).map(([t, n]) => `${n} ${t}`).join(" · ")}</span>
+                      </div>
+                    ))}
+                    <div className="foot">
+                      {data.kilns.season_note} {data.kilns.caveat} {data.kilns.demo_set ? "DEMO kiln set (real data file not installed)." : `Source: ${data.kilns.source}.`}
+                    </div>
+                  </>
+                ) : <div className="foot">{data.kilns.reason ?? "Kiln layer unavailable."}</div>}
+              </Section>
+            )}
+            <Section title="Satellite NO₂ (Sentinel-5P)" right={<No2Toggle on={showNo2} onChange={setShowNo2} loading={no2.loading} />}>
+              {showNo2 ? <No2Card data={no2.data} error={no2.error} /> : <div className="foot">Toggle to overlay the 14-day mean tropospheric NO₂ column and its power-plant-labelled hotspots.</div>}
+            </Section>
             <Section title="Source areas: what if they stopped burning?" right={<button onClick={stopTop3}>Stop top-3 districts</button>}>
               {data.clusters.slice(0, 8).map((c) => {
                 const red = reductions[c.label] ?? 0;
@@ -296,10 +349,15 @@ export default function AirTrace({ meta, onProvenance }: { meta: Meta; onProvena
           <button onClick={() => setPlaying((p) => !p)} disabled={!data}>{playing ? "■ Stop" : "▶ Play air flow"}</button>
         </div>
         <Legend items={[
-          { color: "#1F4D3A", label: "central trajectory", shape: "line" },
+          { color: "#f3f7f4", label: "central trajectory", shape: "line" },
           { color: "#4d8a6e", label: "ensemble members", shape: "line" },
           { color: "#C2551E", label: "fire on path (size = FRP)", shape: "dot" },
           { color: "#9aa5a0", label: "fire off path", shape: "dot" },
+          ...(showKilns && data?.kilns?.available ? [
+            { color: "#e0b44a", label: "brick kiln (FCBK)", shape: "dot" as const },
+            { color: "#4aa3df", label: "brick kiln (zigzag)", shape: "dot" as const },
+          ] : []),
+          ...(showNo2 ? [{ color: "#F03B20", label: "NO₂ column (µmol/m², darker = higher)" }] : []),
         ]} />
       </div>
     </div>

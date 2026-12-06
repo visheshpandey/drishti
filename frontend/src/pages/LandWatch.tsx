@@ -36,6 +36,7 @@ export default function LandWatch({ meta, onProvenance }: { meta: Meta; onProven
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [depth, setDepth] = useState(3);
+  const [sensor, setSensor] = useState("auto");
   const [swipe, setSwipe] = useState(100);
   const [showChange, setShowChange] = useState(true);
   const { container, map, ready } = useMap([77.33, 30.125], 13, SATELLITE_STYLE);
@@ -44,7 +45,7 @@ export default function LandWatch({ meta, onProvenance }: { meta: Meta; onProven
     setLoading(true);
     setError(null);
     try {
-      const d = await api.landWatch({ aoi, before: before || undefined, after: after || undefined, min_patch_ha: minHa, leases: leases ?? undefined, depth_m: depth });
+      const d = await api.landWatch({ aoi, before: before || undefined, after: after || undefined, min_patch_ha: minHa, leases: leases ?? undefined, depth_m: depth, sensor });
       setData(d);
       onProvenance(d.provenance.mode);
     } catch (e) {
@@ -52,7 +53,7 @@ export default function LandWatch({ meta, onProvenance }: { meta: Meta; onProven
     } finally {
       setLoading(false);
     }
-  }, [aoi, before, after, minHa, leases, depth, onProvenance]);
+  }, [aoi, before, after, minHa, leases, depth, sensor, onProvenance]);
 
   useEffect(() => {
     run();
@@ -128,6 +129,14 @@ export default function LandWatch({ meta, onProvenance }: { meta: Meta; onProven
           <label>Min patch (ha)
             <input type="number" step={0.1} min={0.05} max={50} value={minHa} onChange={(e) => setMinHa(Number(e.target.value))} />
           </label>
+          <label className="wide">Sensor
+            <select value={sensor} onChange={(e) => setSensor(e.target.value)}>
+              <option value="auto">Auto (radar added if cloudy)</option>
+              <option value="optical">Optical (Sentinel-2)</option>
+              <option value="radar">Radar (Sentinel-1)</option>
+              <option value="fusion">Optical + radar</option>
+            </select>
+          </label>
           <label>Lease boundaries
             <input type="file" accept=".json,.geojson" onChange={(e) => onFile(e.target.files?.[0])} />
             {leaseName && <small>{leaseName}</small>}
@@ -159,12 +168,15 @@ export default function LandWatch({ meta, onProvenance }: { meta: Meta; onProven
             <Section title="Alerts">
               <div className="alerts">
                 {data.alerts.map((a) => (
-                  <button key={a.id} className={`alert alert-${a.priority}`} onClick={() => fly(a)}>
+                  <div key={a.id} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  <button className={`alert alert-${a.priority}`} onClick={() => fly(a)}>
                     <span className="alert-kind" style={{ background: KIND_COLOR[a.kind] }} />
                     <span className="alert-main">
                       <b>{a.id}</b> {KIND_LABEL[a.kind]} · {a.area_ha} ha
                       <small>
-                        NDVI {a.evidence.ndvi_before} → {a.evidence.ndvi_after} · conf {Math.round(a.confidence * 100)}%
+                        {a.evidence.ndvi_before !== undefined && `NDVI ${a.evidence.ndvi_before} → ${a.evidence.ndvi_after} · `}
+                        {a.evidence.d_vv_db !== undefined && `VV ${a.evidence.d_vv_db} dB, VH ${a.evidence.d_vh_db} dB · `}
+                        detected by {a.detected_by ?? "optical"} · conf {Math.round(a.confidence * 100)}%
                         {a.inside_lease === true && " · inside lease"}
                         {a.inside_lease === false && " · NO lease"}
                         {a.value_estimate && ` · ${inr(a.value_estimate.central.royalty_loss_inr)} royalty (${inr(a.value_estimate.low.royalty_loss_inr)}–${inr(a.value_estimate.high.royalty_loss_inr)})`}
@@ -172,11 +184,14 @@ export default function LandWatch({ meta, onProvenance }: { meta: Meta; onProven
                     </span>
                     <span className={`pill pill-${a.priority}`}>{a.priority}</span>
                   </button>
+                  <a className="ghost" style={{ alignSelf: "flex-end", fontSize: 12, padding: "4px 10px" }} target="_blank" rel="noreferrer"
+                    href={api.evidenceLandUrl(data.aoi.id, a.id, data.before, data.after)}>Download evidence pack</a>
+                  </div>
                 ))}
                 {data.alerts.length === 0 && <p className="muted">No significant change above the minimum patch size.</p>}
               </div>
             </Section>
-            <p className="muted small">Threshold z = {sm.change_threshold_z} · {sm.resolution_m} m pixels · {sm.valid_pixel_pct}% cloud-free.
+            <p className="muted small">Threshold z = {sm.change_threshold_z} · {sm.resolution_m} m pixels · {sm.valid_pixel_pct}% cloud-free{sm.sensor_used && sm.sensor_used !== "optical" ? ` · sensor: ${sm.sensor_used}` : ""}{sm.detected_by_counts ? ` · both ${sm.detected_by_counts.both} / optical ${sm.detected_by_counts.optical} / radar ${sm.detected_by_counts.radar}` : ""}.
               Alerts are leads for field verification, not proof of illegality.</p>
             <ProvenanceBox p={data.provenance} />
           </>

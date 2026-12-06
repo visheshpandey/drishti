@@ -48,6 +48,7 @@ class AirTraceResponse(BaseModel):
     fires: dict[str, Any]  # GeoJSON FeatureCollection (Points) with per-fire influence
     clusters: list[FireCluster]
     summary: dict[str, Any]
+    kilns: dict[str, Any] | None = None  # brick kilns on the air path (count by district + GeoJSON)
     pm25: dict[str, Any]
     provenance: Provenance
 
@@ -78,6 +79,8 @@ class LandWatchRequest(BaseModel):
     leases: dict[str, Any] | None = Field(None, description="GeoJSON FeatureCollection of legal lease areas")
     depth_m: float | None = Field(None, ge=0.5, le=10, description="Override pit depth for rupee estimate")
     bulk_density: float = Field(1.6, ge=1.4, le=1.8)
+    sensor: Literal["auto", "optical", "radar", "fusion"] = Field(
+        "auto", description="auto: optical, plus Sentinel-1 radar when <60% of optical pixels are valid")
 
 
 class LandAlert(BaseModel):
@@ -90,6 +93,7 @@ class LandAlert(BaseModel):
     priority: Literal["high", "medium", "low"]
     inside_lease: bool | None
     evidence: dict[str, float]
+    detected_by: Literal["optical", "radar", "both"] = "optical"
     value_estimate: dict[str, Any] | None = None
 
 
@@ -117,9 +121,10 @@ class CitySimRequest(BaseModel):
     season: Literal["summer", "winter"] = "summer"
     cell_m: int = 500
     canopy_add_pct: float = Field(10, ge=0, le=40, description="Percentage points of canopy added")
-    target: Literal["hottest", "all", "selected"] = "hottest"
+    target: Literal["hottest", "all", "selected", "vulnerable"] = "hottest"
     top_n: int = Field(25, ge=1, le=500)
     cell_ids: list[str] = Field(default_factory=list)
+    cool_roof_pct: float = Field(0, ge=0, le=100, description="Percent of roofs in treated cells painted cool")
 
 
 class CityLensResponse(BaseModel):

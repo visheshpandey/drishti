@@ -12,9 +12,14 @@ all from free satellite data.
 | **Air Trace: health, emissions, what-if** | What does this air mean for health, how much PM2.5 do the fires emit, and what if a district stopped burning? | Cigarette/NAQI/WHO equivalents, FRP-based emissions (Wooster 2005), influence-scaling what-if on the fitted PM2.5 slope | Same as Air Trace |
 | **Forecast** | Where will today's smoke go in the next 48 h? | Fire-cell puff model (hourly puffs, forward RK2 advection, diurnal emission, BLH dilution), per-city risk bands vs 7-day worst | NASA FIRMS VIIRS, Open-Meteo forecast |
 | **Land Watch** | Where is land being dug or cleared illegally? | Change-vector analysis + spectral rules + lease-boundary check | Sentinel-2 L2A |
+| **Land Watch: radar fusion** | Can we still see mining in cloudy months? | Sentinel-1 VV/VH log-ratio + rules; alerts tagged optical / radar / both | Sentinel-1 RTC |
 | **Land Watch: rupee loss** | How much royalty is lost to unpermitted mining? | Area x depth x density x state royalty rates (low/central/high) | Land Watch alerts + `royalty_rates.json` |
 | **City Lens** | Which wards overheat, and what would trees do? | Landsat LST, Getis-Ord Gi* hot spots, locally fitted cooling model, simulator | Landsat 8/9 C2 L2 |
+| **City Lens: heat vulnerability** | Which areas are hot, dense and treeless? | Unweighted HVI of LST, population density, 1 - canopy (500 m grid; wards not bundled) | Landsat + WorldPop |
+| **City Lens: cool roofs** | What if roofs were painted white? | Liang 2001 albedo, LST ~ FVC + albedo fit, adoption slider next to trees | Landsat 8/9, WorldCover / NDBI |
 | **PM2.5 Map** | What is the air quality in every district, including those with no monitor? Where should new sensors go? | HistGradientBoosting + quantile models on CAMS, weather and upwind-fire features, spatial-block CV vs CAMS; greedy monitor-gap optimiser (population x PM2.5) | OpenAQ, CAMS/Open-Meteo, FIRMS, datameet districts, WorldPop |
+| **Evidence pack** | Can I hand this to an officer? | Case ID, imagery crops, evidence table, royalty estimate, SHA-256 integrity hash, bilingual (EN/HI) neutral complaint letter; WeasyPrint PDF with HTML fallback | Land Watch / Air Trace results (`GET /api/evidence/land/{aoi}/{alert}.pdf`, `/api/evidence/air/{city}.pdf`) |
+| **Ask Drishti** | Can I just ask a question in Hindi or English? | Gemini function calling over the existing services (air_trace, what_if, smoke_forecast, pm_map, land_watch, city_lens, simulate_trees); answers only from tool results; max 6 tool calls; provenance passed through | `POST /api/ask` (needs `GEMINI_API_KEY`; otherwise 503 and the UI hides the chat) |
 
 Every API response carries a `provenance` block, and the UI shows a **LIVE / DEMO** badge, so synthetic numbers are
 never mistaken for real ones.
@@ -38,6 +43,11 @@ docker compose up --build       # http://localhost:8000 serves UI + API
 **Live Sentinel-2 / Landsat** (Land Watch, City Lens):
 ```bash
 pip install -r backend/requirements-geo.txt
+```
+
+**Evidence-pack PDFs** (needs Pango/HarfBuzz; without them the endpoints return HTML instead):
+```bash
+pip install -r backend/requirements-pdf.txt
 ```
 
 ## Free API keys

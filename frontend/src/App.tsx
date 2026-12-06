@@ -8,15 +8,16 @@ import CityLens from "./pages/CityLens";
 import PmMap from "./pages/PmMap";
 import Overview from "./pages/Overview";
 import { ErrorBox, Spinner } from "./components/ui";
+import AskDrishti from "./components/AskDrishti";
 
 export type Tab = "overview" | "air" | "forecast" | "land" | "city" | "pm";
-const TABS: { id: Tab; label: string }[] = [
+const TABS: { id: Tab; label: string; num?: string }[] = [
   { id: "overview", label: "Overview" },
-  { id: "air", label: "Air Trace" },
-  { id: "forecast", label: "Forecast" },
-  { id: "land", label: "Land Watch" },
-  { id: "city", label: "City Lens" },
-  { id: "pm", label: "PM2.5 Map" },
+  { id: "air", label: "Air Trace", num: "01" },
+  { id: "forecast", label: "Forecast", num: "02" },
+  { id: "land", label: "Land Watch", num: "03" },
+  { id: "city", label: "City Lens", num: "04" },
+  { id: "pm", label: "PM2.5 Map", num: "05" },
 ];
 
 function tabFromHash(): Tab {
@@ -41,21 +42,24 @@ export default function App() {
     window.location.hash = t;
     setTab(t);
   }, []);
+  // every page starts at the top, and the data badge belongs to the page that set it
+  useEffect(() => { window.scrollTo({ top: 0 }); setMode(""); }, [tab]);
+  const cur = TABS.find((t) => t.id === tab);
   const onProvenance = useCallback((m: string) => setMode(m), []);
 
   return (
-    <div className="app">
+    <div className={`app${tab === "overview" ? " app-dark" : ""}`}>
       <header className="topbar">
         <a className="brand" href="#overview" onClick={() => go("overview")}>
           <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden>
-            <circle cx="16" cy="16" r="14" fill="#1F4D3A" />
-            <path d="M6 18c5-6 9 2 14-4 2-2 4-2 6-1" stroke="#C2551E" strokeWidth="3" fill="none" strokeLinecap="round" />
+            <circle cx="16" cy="16" r="14" />
+            <path d="M6 18c5-6 9 2 14-4 2-2 4-2 6-1" strokeWidth="3" fill="none" strokeLinecap="round" />
           </svg>
-          Drishti
+          Drishti <small>दृष्टि</small>
         </a>
         <nav>
           {TABS.map((t) => (
-            <button key={t.id} className={tab === t.id ? "on" : ""} onClick={() => go(t.id)}>{t.label}</button>
+            <button key={t.id} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => go(t.id)}>{t.num && <span className="num">{t.num}</span>}{t.label}</button>
           ))}
         </nav>
         <div className="topbar-right">
@@ -65,14 +69,19 @@ export default function App() {
       </header>
       <main>
         <ErrorBox error={error} />
-        {!meta && !error && <Spinner label="Connecting…" />}
-        {meta && tab === "overview" && <Overview go={go} mode={meta.mode} />}
-        {meta && tab === "air" && <AirTrace meta={meta} onProvenance={onProvenance} />}
-        {meta && tab === "forecast" && <Forecast meta={meta} onProvenance={onProvenance} />}
-        {meta && tab === "land" && <LandWatch meta={meta} onProvenance={onProvenance} />}
-        {meta && tab === "city" && <CityLens meta={meta} onProvenance={onProvenance} />}
-        {meta && tab === "pm" && <PmMap meta={meta} onProvenance={onProvenance} />}
+        {!meta && !error && <div className="boot"><Spinner label="Connecting to the Drishti API…" /></div>}
+        {meta && tab === "overview" && <Overview go={go} mode={meta.mode} briefHref={api.briefUrl("delhi", meta.aois[0]?.id ?? "")} />}
+        {meta && tab !== "overview" && (
+          <div className="page" key={tab} style={{ ["--k" as string]: `"${cur?.num ?? ""} · Instrument"` }}>
+            {tab === "air" && <AirTrace meta={meta} onProvenance={onProvenance} />}
+            {tab === "forecast" && <Forecast meta={meta} onProvenance={onProvenance} />}
+            {tab === "land" && <LandWatch meta={meta} onProvenance={onProvenance} />}
+            {tab === "city" && <CityLens meta={meta} onProvenance={onProvenance} />}
+            {tab === "pm" && <PmMap meta={meta} onProvenance={onProvenance} />}
+          </div>
+        )}
       </main>
+      <AskDrishti go={go as (t: never) => void} />
     </div>
   );
 }

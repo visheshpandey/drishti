@@ -81,3 +81,25 @@ async def pm_map(date: str | None = None):
 async def monitor_gap(req: MonitorGapRequest):
     """Greedy placement of k new PM2.5 sensors maximising uncovered population x PM2.5."""
     return await run_in_threadpool(pm_service.monitor_gap, req.city, req.k, req.radius_km)
+
+
+# --- Phase 4: evidence packs (PDF, HTML fallback) ---
+from .evidence import router as _evidence_router  # noqa: E402
+
+router.include_router(_evidence_router)
+
+
+# --- Phase 5: heat vulnerability index ---
+@router.post("/city-lens/vulnerability")
+async def city_vulnerability(req: CityLensRequest):
+    """Heat Vulnerability Index per planning cell (ward boundaries not bundled) with top-20 table."""
+    return await run_in_threadpool(city_service.vulnerability, req)
+
+
+# --- Phase 5: Sentinel-5P NO2 layer ---
+@router.get("/no2")
+async def no2_layer(bbox: str | None = None, days: int = 14):
+    """Gridded TROPOMI NO2 overlay (PNG data URL) + Gi* hotspots labelled with the nearest power plant."""
+    from ..services import no2_service
+
+    return await run_in_threadpool(no2_service.get, bbox, days)

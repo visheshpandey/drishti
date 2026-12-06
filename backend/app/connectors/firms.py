@@ -57,7 +57,7 @@ def fetch_fires(bbox: tuple[float, float, float, float], start: date, days: int,
             d0 = start
             remaining = days
             while remaining > 0:
-                n = min(10, remaining)
+                n = min(5, remaining)  # FIRMS API: day range must be 1..5
                 url = f"{BASE}/{settings.firms_map_key}/{src}/{area}/{n}/{d0.isoformat()}"
 
                 def get(url=url, src=src):
